@@ -1,0 +1,141 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="910" viewBox="0 0 1000 910" role="img" aria-labelledby="title desc" font-family="Inter, system-ui, Segoe UI, Arial, sans-serif">
+<title id="title">Rebase — Phase 1 collaboration architecture (review revision)</title>
+<desc id="desc">Three browsers connect to three independently scalable WebSocket gateways. Blue bidirectional arrows show operation submissions and direct results via Valkey-backed Django Channels to two illustrative sequencer workers. Amber arrows show best-effort post-commit Pub/Sub hints from sequencers to gateways, plus ephemeral presence and permission invalidations. Green bidirectional links represent gateway queries and ordered reads from PostgreSQL; only committed operations are delivered to browsers. PostgreSQL stores operation history, durable submission receipts, snapshots, shard leases and membership. Gateway fanout is gateway logic, not a separate service. No transactional NOTIFY or Valkey Streams.</desc>
+<defs>
+<marker id="blue" markerWidth="13" markerHeight="13" refX="11" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2 L11 6.5 L2 11" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="blue-start" markerWidth="13" markerHeight="13" refX="2" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M11 2 L2 6.5 L11 11" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="green" markerWidth="13" markerHeight="13" refX="11" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2 L11 6.5 L2 11" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="green-start" markerWidth="13" markerHeight="13" refX="2" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M11 2 L2 6.5 L11 11" fill="none" stroke="#16a34a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="amber" markerWidth="13" markerHeight="13" refX="11" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2 L11 6.5 L2 11" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="amber-start" markerWidth="13" markerHeight="13" refX="2" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M11 2 L2 6.5 L11 11" fill="none" stroke="#d97706" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="gray" markerWidth="13" markerHeight="13" refX="11" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2 L11 6.5 L2 11" fill="none" stroke="#8795a8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+<marker id="gray-start" markerWidth="13" markerHeight="13" refX="2" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M11 2 L2 6.5 L11 11" fill="none" stroke="#8795a8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
+</defs>
+<rect x="25" y="8" width="950" height="42" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.4"/>
+<text x="43" y="35" font-size="21" font-weight="650" fill="#f8fafc" text-anchor="start">Rebase · Collaboration architecture</text>
+<text x="955" y="34" font-size="13" font-weight="500" fill="#cbd5e1" text-anchor="end">Phase 1 · review revision</text>
+<rect x="75" y="70" width="210" height="49" rx="9" fill="#334155" stroke="#94a3b8" stroke-width="1.4"/>
+<text x="180" y="100" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">Browser 1</text>
+<path d="M131 119 V151" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M135 128 L131 119 L127 128" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M127 142 L131 151 L135 142" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M229 151 V119" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M233 128 L229 119 L225 128" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="395" y="70" width="210" height="49" rx="9" fill="#334155" stroke="#94a3b8" stroke-width="1.4"/>
+<text x="500" y="100" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">Browser 2</text>
+<path d="M451 119 V151" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M455 128 L451 119 L447 128" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M447 142 L451 151 L455 142" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M549 151 V119" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M553 128 L549 119 L545 128" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="715" y="70" width="210" height="49" rx="9" fill="#334155" stroke="#94a3b8" stroke-width="1.4"/>
+<text x="820" y="100" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">Browser 3</text>
+<path d="M771 119 V151" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M775 128 L771 119 L767 128" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M767 142 L771 151 L775 142" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M869 151 V119" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M873 128 L869 119 L865 128" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="25" y="151" width="950" height="143" rx="10" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5"/>
+<rect x="36" y="151" width="288" height="103" rx="9" fill="#334155" stroke="#94a3b8" stroke-width="1.4"/>
+<text x="180" y="177" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">WS Gateway 1</text>
+<rect x="47" y="190" width="128" height="48" rx="9" fill="#1e497e" stroke="none" stroke-width="1.4"/>
+<rect x="185" y="190" width="128" height="48" rx="9" fill="#17543b" stroke="none" stroke-width="1.4"/>
+<text x="111" y="209" font-size="14" font-weight="650" fill="#f8fafc" text-anchor="middle">Routing table</text>
+<text x="111" y="226" font-size="12" font-weight="400" fill="#dbeafe" text-anchor="middle">Shard → owner</text>
+<text x="249" y="209" font-size="14" font-weight="650" fill="#f8fafc" text-anchor="middle">Outgoing FIFO</text>
+<text x="249" y="226" font-size="12" font-weight="400" fill="#dcfce7" text-anchor="middle">Per connection</text>
+<rect x="356" y="151" width="288" height="103" rx="9" fill="#334155" stroke="#94a3b8" stroke-width="1.4"/>
+<text x="500" y="177" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">WS Gateway 2</text>
+<rect x="367" y="190" width="128" height="48" rx="9" fill="#1e497e" stroke="none" stroke-width="1.4"/>
+<rect x="505" y="190" width="128" height="48" rx="9" fill="#17543b" stroke="none" stroke-width="1.4"/>
+<text x="431" y="209" font-size="14" font-weight="650" fill="#f8fafc" text-anchor="middle">Routing table</text>
+<text x="431" y="226" font-size="12" font-weight="400" fill="#dbeafe" text-anchor="middle">Shard → owner</text>
+<text x="569" y="209" font-size="14" font-weight="650" fill="#f8fafc" text-anchor="middle">Outgoing FIFO</text>
+<text x="569" y="226" font-size="12" font-weight="400" fill="#dcfce7" text-anchor="middle">Per connection</text>
+<rect x="676" y="151" width="288" height="103" rx="9" fill="#334155" stroke="#94a3b8" stroke-width="1.4"/>
+<text x="820" y="177" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">WS Gateway 3</text>
+<rect x="687" y="190" width="128" height="48" rx="9" fill="#1e497e" stroke="none" stroke-width="1.4"/>
+<rect x="825" y="190" width="128" height="48" rx="9" fill="#17543b" stroke="none" stroke-width="1.4"/>
+<text x="751" y="209" font-size="14" font-weight="650" fill="#f8fafc" text-anchor="middle">Routing table</text>
+<text x="751" y="226" font-size="12" font-weight="400" fill="#dbeafe" text-anchor="middle">Shard → owner</text>
+<text x="889" y="209" font-size="14" font-weight="650" fill="#f8fafc" text-anchor="middle">Outgoing FIFO</text>
+<text x="889" y="226" font-size="12" font-weight="400" fill="#dcfce7" text-anchor="middle">Per connection</text>
+<rect x="38" y="264" width="924" height="20" rx="4" fill="#1e293b" stroke="none" stroke-width="1.4"/>
+<text x="500" y="278" font-size="13" font-weight="500" fill="#e2e8f0" text-anchor="middle">Each gateway: authenticate · route · direct results · ordered catch-up · presence</text>
+<rect x="25" y="335" width="655" height="136" rx="9" fill="#30271c" stroke="#d97706" stroke-width="1.4"/>
+<text x="352.5" y="354" font-size="17" font-weight="650" fill="#fde68a" text-anchor="middle">Valkey</text>
+<rect x="40" y="360" width="300" height="95" rx="7" fill="#203e64" stroke="#3b82f6" stroke-width="1.4"/>
+<text x="190" y="383" font-size="16" font-weight="650" fill="#f8fafc" text-anchor="middle">Valkey-backed Django Channels</text>
+<text x="190" y="404" font-size="14" font-weight="500" fill="#dbeafe" text-anchor="middle">Submissions + direct replies</text>
+<text x="190" y="423" font-size="12" font-weight="400" fill="#dbeafe" text-anchor="middle">Process-addressed · retryable</text>
+<text x="190" y="440" font-size="12" font-weight="400" fill="#dbeafe" text-anchor="middle">At-most-once transport</text>
+<rect x="355" y="360" width="310" height="95" rx="7" fill="#523711" stroke="#d97706" stroke-width="1.4"/>
+<text x="510" y="382" font-size="16" font-weight="650" fill="#fef3c7" text-anchor="middle">Pub/Sub</text>
+<text x="510" y="403" font-size="14" font-weight="500" fill="#fef3c7" text-anchor="middle">Commit hints · per document</text>
+<text x="510" y="422" font-size="13" font-weight="400" fill="#fef3c7" text-anchor="middle">Presence · access invalidation</text>
+<text x="510" y="439" font-size="12" font-weight="400" fill="#fef3c7" text-anchor="middle">Separate channel namespaces</text>
+<rect x="720" y="349" width="255" height="122" rx="9" fill="#1e3b30" stroke="#16a34a" stroke-width="1.4" stroke-dasharray="6 4"/>
+<text x="847.5" y="373" font-size="16" font-weight="650" fill="#dcfce7" text-anchor="middle">Gateway-side fanout</text>
+<text x="847.5" y="395" font-size="14" font-weight="500" fill="#f8fafc" text-anchor="middle">Ordered operation-log reads</text>
+<text x="847.5" y="415" font-size="13" font-weight="500" fill="#dcfce7" text-anchor="middle">Hint + watermark polling</text>
+<text x="847.5" y="435" font-size="12" font-weight="400" fill="#dcfce7" text-anchor="middle">Route / access reads as needed</text>
+<text x="847.5" y="454" font-size="11" font-weight="400" fill="#dcfce7" text-anchor="middle">Gateway logic, not a service</text>
+<path d="M190 294 V335" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M194 303 L190 294 L186 303" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M186 326 L190 335 L194 326" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M510 294 V335" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M514 303 L510 294 L506 303" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M506 326 L510 335 L514 326" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M850 294 V349" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M854 303 L850 294 L846 303" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M846 340 L850 349 L854 340" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M190 471 V520" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M194 480 L190 471 L186 480" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M186 511 L190 520 L194 511" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M510 520 V471" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<path d="M514 480 L510 471 L506 480" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="25" y="520" width="655" height="169" rx="10" fill="none" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5 5"/>
+<rect x="40" y="534" width="300" height="116" rx="9" fill="#203e64" stroke="#3b82f6" stroke-width="1.4"/>
+<text x="190" y="559" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">Sequencer Worker A</text>
+<text x="190" y="579" font-size="13" font-weight="500" fill="#dbeafe" text-anchor="middle">Shards 0–31</text>
+<rect x="53" y="589" width="274" height="49" rx="5" fill="#285182" stroke="none" stroke-width="1.4"/>
+<text x="190" y="609" font-size="15" font-weight="650" fill="#f8fafc" text-anchor="middle">RoomManager</text>
+<text x="190" y="627" font-size="12" font-weight="400" fill="#dbeafe" text-anchor="middle">State + per-document locks + seq</text>
+<rect x="365" y="534" width="300" height="116" rx="9" fill="#203e64" stroke="#3b82f6" stroke-width="1.4"/>
+<text x="515" y="559" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">Sequencer Worker B</text>
+<text x="515" y="579" font-size="13" font-weight="500" fill="#dbeafe" text-anchor="middle">Shards 32–63</text>
+<rect x="378" y="589" width="274" height="49" rx="5" fill="#285182" stroke="none" stroke-width="1.4"/>
+<text x="515" y="609" font-size="15" font-weight="650" fill="#f8fafc" text-anchor="middle">RoomManager</text>
+<text x="515" y="627" font-size="12" font-weight="400" fill="#dbeafe" text-anchor="middle">State + per-document locks + seq</text>
+<rect x="38" y="659" width="629" height="20" rx="4" fill="#1e293b" stroke="none" stroke-width="1.4"/>
+<text x="352.5" y="673" font-size="13" font-weight="500" fill="#e2e8f0" text-anchor="middle">Membership-based rebalance · shard leases · fenced commits</text>
+<path d="M352 689 V740" fill="none" stroke="#8795a8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M356 698 L352 689 L348 698" fill="none" stroke="#8795a8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M348 731 L352 740 L356 731" fill="none" stroke="#8795a8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M850 471 V740" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M854 480 L850 471 L846 480" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M846 731 L850 740 L854 731" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="25" y="740" width="950" height="110" rx="9" fill="#334155" stroke="#94a3b8" stroke-width="1.4"/>
+<text x="500" y="767" font-size="20" font-weight="650" fill="#f8fafc" text-anchor="middle">PostgreSQL — source of truth</text>
+<rect x="38" y="780" width="226" height="56" rx="6" fill="#40516a" stroke="none" stroke-width="1.4"/>
+<text x="151" y="802" font-size="15" font-weight="650" fill="#f8fafc" text-anchor="middle">Shard leases</text>
+<text x="151" y="820" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">Epochs + membership</text>
+<rect x="270" y="780" width="226" height="56" rx="6" fill="#40516a" stroke="none" stroke-width="1.4"/>
+<text x="383" y="802" font-size="15" font-weight="650" fill="#f8fafc" text-anchor="middle">Operation log</text>
+<text x="383" y="820" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">Seq + durable receipts</text>
+<rect x="502" y="780" width="226" height="56" rx="6" fill="#40516a" stroke="none" stroke-width="1.4"/>
+<text x="615" y="802" font-size="15" font-weight="650" fill="#f8fafc" text-anchor="middle">Snapshots</text>
+<text x="615" y="820" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">Text + IdList + tombstones</text>
+<rect x="734" y="780" width="226" height="56" rx="6" fill="#40516a" stroke="none" stroke-width="1.4"/>
+<text x="847" y="802" font-size="15" font-weight="650" fill="#f8fafc" text-anchor="middle">Access / metadata</text>
+<text x="847" y="820" font-size="12" font-weight="400" fill="#e2e8f0" text-anchor="middle">Document permissions</text>
+<rect x="25" y="862" width="950" height="39" rx="7" fill="#1e293b" stroke="#64748b" stroke-width="1.4"/>
+<path d="M40 881 H64" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="72" y="886" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">Submissions / results</text>
+<path d="M276 881 H300" fill="none" stroke="#d97706" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5"/>
+<text x="308" y="886" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">Best-effort hints / presence</text>
+<path d="M546 881 H570" fill="none" stroke="#16a34a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="578" y="886" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">Ordered reads / delivery</text>
+<path d="M797 881 H821" fill="none" stroke="#8795a8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="829" y="886" font-size="12" font-weight="500" fill="#e2e8f0" text-anchor="start">Durable DB access</text>
+</svg>
