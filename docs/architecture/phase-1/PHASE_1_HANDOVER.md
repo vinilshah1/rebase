@@ -10,10 +10,10 @@ Rebase is a portfolio-oriented real-time collaborative Markdown editor using Mat
 
 Read the supplied files in this order:
 
-1. `ARCHITECTURE.md` — **revised** target architecture, including invariants and review corrections.
-2. `architecture.svg` — revised collaboration data paths, not a full deployment or security diagram. Grouped arrows apply to every relevant gateway/worker, and the gateway-side fanout box is logic inside each gateway, not another process.
-3. `FUTURE.md` — updated deferred work and unresolved baseline decisions.
-4. `SPEC.md` — unchanged PoC algorithm, data representation and tests. Its Phase 1 label refers to the PoC, not this architecture-design phase.
+1. `PHASE_1_ARCHITECTURE.md` — **revised** target architecture, including invariants and review corrections.
+2. `PHASE_1_ARCHITECTURE.svg` — revised collaboration data paths, not a full deployment or security diagram. Grouped arrows apply to every relevant gateway/worker, and the gateway-side fanout box is logic inside each gateway, not another process.
+3. `PHASE_1_FUTURE.md` — updated deferred work and unresolved baseline decisions.
+4. `PHASE_0_POC_SPEC.md` — unchanged PoC algorithm, data representation and tests. Its Phase 1 label refers to the PoC, not this architecture-design phase.
 
 Weidner's algorithm, stable element IDs, tombstones and UTF-16 indexing are to remain unchanged. Do not substitute OT/CRDTs or redesign the product unless there is a demonstrated correctness blocker. The revised documents describe a proposed production design, not tested or deployed code.
 
@@ -46,7 +46,7 @@ Focus on **fatal or material architectural issues**, not another exhaustive wish
 - Does the rejection path and identity/access contract handle the earlier findings? Are snapshot/tail/receipt consistency and UTF-16 persistence sufficient architectural commitments for a Phase 2 protocol spec?
 - Are there remaining contradictions across the diagram, architecture, FUTURE and historical PoC spec? Distinguish a deliberate production change from a contradiction.
 
-Check vendor behavior against official docs or source where needed; links in ARCHITECTURE.md are starting points, not benchmark evidence. No claim of completed tests, deployed versions or measured performance is made. Do not spend time proving speculative scalability or re-litigating choices unless they create a concrete blocker.
+Check vendor behavior against official docs or source where needed; links in PHASE_1_ARCHITECTURE.md are starting points, not benchmark evidence. No claim of completed tests, deployed versions or measured performance is made. Do not spend time proving speculative scalability or re-litigating choices unless they create a concrete blocker.
 
 ## Historical requested review format
 
@@ -61,13 +61,13 @@ Keep the review concise. The objective is to freeze the architecture after this 
 
 ## Second review disposition (5 December 2026)
 
-The independent reviewer found no fatal blocker and cleared Phase 2 with three conditions. All are incorporated in ARCHITECTURE.md; no topology changes were required.
+The independent reviewer found no fatal blocker and cleared Phase 2 with three conditions. All are incorporated in PHASE_1_ARCHITECTURE.md; no topology changes were required.
 
 1. Guard authoritative outcomes as well as writes: verify current ownership, access and room/watermark equality inside the transaction; assign next sequence from the room and assert the old durable watermark on update. Unique document sequence is a second check, not a replacement for shard fencing. Stale room failures are retryable.
 2. Expired-lease recovery must not wait for a planner replan: allow an eligible live worker to claim on missing/dead target or bounded grace expiry; membership timeout no longer than lease lifetime.
 3. Coalesce compatible adjacent unsent edits, preserve element IDs, and assign/freeze wire opId and submissionSeq at first send preparation. Never alter an attempted head. Pipelining remains deferred.
 
-The two wording corrections (global exclusive NOTIFY lock and post-commit I/O outside the room lock) are incorporated. The original SPEC.md and the revised architecture.svg are unchanged.
+The two wording corrections (global exclusive NOTIFY lock and post-commit I/O outside the room lock) are incorporated. The original PHASE_0_POC_SPEC.md and the revised PHASE_1_ARCHITECTURE.svg are unchanged.
 
 ## Phase 2 checklist — open implementation work, not Phase 1 blockers
 

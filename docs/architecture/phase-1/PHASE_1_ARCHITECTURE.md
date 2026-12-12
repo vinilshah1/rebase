@@ -3,13 +3,13 @@
 **Status:** Phase 1 frozen baseline · 5 December 2026 · second-review conditions incorporated (original sign-off: 26 November 2026)  
 **Scope:** Horizontal scaling and collaboration architecture for the production implementation. Not an implementation specification or a claim of measured capacity.
 
-![Rebase collaboration architecture](architecture.svg)
+![Rebase collaboration architecture](PHASE_1_ARCHITECTURE.svg)
 
 ## 1. Purpose and scope
 
 Rebase is a real-time collaborative Markdown editor based on Matthew Weidner's centralized server-reconciliation algorithm, rather than OT or a black-box CRDT library. The objective is a correct, durable, horizontally scalable application that can be implemented and demonstrated within the portfolio project's constraints.
 
-The synchronization PoC is the algorithmic baseline; its original [`SPEC.md`](SPEC.md) remains unchanged. That document calls the PoC “Phase 1”; in the subsequent roadmap, **Phase 1 refers to the horizontal-scaling design** recorded here. The PoC's single-process assumptions, in-memory broadcast, reload-only recovery and other PoC-only limitations do not define the production implementation. Phase 2 will specify the production protocol and data model.
+The synchronization PoC is the algorithmic baseline; its original [`PHASE_0_POC_SPEC.md`](../../../PHASE_0_POC_SPEC.md) remains unchanged. That document calls the PoC “Phase 1”; in the subsequent roadmap, **Phase 1 refers to the horizontal-scaling design** recorded here. The PoC's single-process assumptions, in-memory broadcast, reload-only recovery and other PoC-only limitations do not define the production implementation. Phase 2 will specify the production protocol and data model.
 
 ## 2. System structure
 
@@ -200,7 +200,7 @@ The second review cleared Phase 2 subject to three conditions, incorporated abov
 
 This document locks the architecture, not the database DDL, network message schema or exact process implementation. Next specify: document/workspace tree and access model, operation and snapshot schema, safe UTF-16 encoding, lease/fencing SQL, membership coordination, hint/poll and initial-sync handoff, durable ingress ordinal and direct result protocol, deduplication/reconnect protocol, bounds and rate limits, undo/redo and live Markdown/editor behavior. Authentication/session security, deployment details and operational safeguards also need their own implementation decisions.
 
-See [`FUTURE.md`](FUTURE.md) for explicitly deferred scope. Do not introduce those enhancements by default; revisit them only when a requirement or measured bottleneck justifies the change.
+See [`PHASE_1_FUTURE.md`](PHASE_1_FUTURE.md) for explicitly deferred scope. Do not introduce those enhancements by default; revisit them only when a requirement or measured bottleneck justifies the change.
 
 ## 11. Review references (behavior, not Rebase benchmarks)
 
@@ -209,4 +209,4 @@ See [`FUTURE.md`](FUTURE.md) for explicitly deferred scope. Do not introduce tho
 - [Valkey Pub/Sub delivery semantics](https://valkey.io/topics/pubsub/).
 - PostgreSQL [row locks](https://www.postgresql.org/docs/19/explicit-locking.html), [clock semantics](https://www.postgresql.org/docs/19/functions-datetime.html), and [JSON encoding constraints](https://www.postgresql.org/docs/17/datatype-json.html).
 
-These sources establish behavior; deployed versions and actual performance remain unverified. The [review handover](HANDOVER.md) records both review dispositions and the outstanding Phase 2 checklist.
+These sources establish behavior; deployed versions and actual performance remain unverified. The [review handover](PHASE_1_HANDOVER.md) records both review dispositions and the outstanding Phase 2 checklist.

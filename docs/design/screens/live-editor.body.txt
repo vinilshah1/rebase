@@ -1,0 +1,340 @@
+<body class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface antialiased selection:bg-light-selection dark:selection:bg-dark-selection">
+
+  <!-- Root layout: 1440x900 desktop frame, min-h-screen -->
+  <div id="app-shell" class="min-h-screen w-full flex bg-light-surface dark:bg-dark-surface">
+
+    <!-- 256 px Full-Height Navigation Surface at x=0 -->
+    <aside id="sidebar" aria-label="Workspace navigation" class="sidebar-panel hidden md:flex w-[256px] shrink-0 min-h-screen bg-light-surface-inset dark:bg-dark-surface-inset border-r border-light-outline-rule dark:border-dark-outline-rule flex-col justify-between">
+      <div>
+        <!-- 56 px Header Lockup -->
+        <div class="h-[56px] px-16 border-b border-light-outline-rule dark:border-dark-outline-rule flex items-center justify-between">
+          <a href="#top" id="brand-logo" class="brand-logo inline-flex items-center gap-8 text-light-on-surface dark:text-dark-on-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus rounded-action">
+            <!-- Three-stroke Rebase mark: 24 px wide, viewBox 0 0 32 28, 2.3 px stroke + passing gradient overlay on hover -->
+            <span class="logo-mark-wrap w-24 h-20 shrink-0" aria-hidden="true">
+              <svg class="w-24 h-20" viewBox="0 0 32 28" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3 5C12 5 12 11 21 11H29M3 13C12 13 12 17 21 17H29M3 21C12 21 12 23 21 23H29"></path>
+              </svg>
+              <svg class="logo-mark-gradient w-24 h-20" viewBox="0 0 32 28" fill="none">
+                <defs>
+                  <linearGradient id="rebase-sig-grad" x1="0%" y1="0%" x2="100%" y2="0%">
+                    <stop offset="0%" stop-color="#0E3E50" stop-opacity="0"></stop>
+                    <stop offset="25%" stop-color="#0E3E50" stop-opacity="1"></stop>
+                    <stop offset="50%" stop-color="#68A8BF" stop-opacity="1"></stop>
+                    <stop offset="75%" stop-color="#175E78" stop-opacity="1"></stop>
+                    <stop offset="100%" stop-color="#0E3E50" stop-opacity="0"></stop>
+                  </linearGradient>
+                  <mask id="rebase-logo-mask-editor">
+                    <path d="M3 5C12 5 12 11 21 11H29M3 13C12 13 12 17 21 17H29M3 21C12 21 12 23 21 23H29" stroke="#FFFFFF" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"></path>
+                  </mask>
+                </defs>
+                <g mask="url(#rebase-logo-mask-editor)">
+                  <rect class="logo-sweep-rect" x="-36" y="0" width="36" height="28" fill="url(#rebase-sig-grad)"></rect>
+                </g>
+              </svg>
+            </span>
+            <span class="font-wordmark text-wordmark" data-design-text-token="wordmark">rebase</span>
+          </a>
+        </div>
+
+        <!-- Primary Navigation Actions: 12 px outer insets -->
+        <div class="p-12 flex flex-col gap-4">
+          <button id="btn-new-doc" type="button" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" class="w-full flex items-center gap-8 h-[36px] px-12 rounded-action text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover active:bg-light-surface-selected dark:active:bg-dark-surface-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color ease-release-color">
+            <svg class="w-16 h-16 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+              <path d="M8 3v10M3 8h10"></path>
+            </svg>
+            <span class="font-ui text-ui-md" data-design-text-token="ui-md">New document</span>
+          </button>
+
+          <button id="btn-search" type="button" class="w-full flex items-center justify-between h-[36px] px-12 rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color ease-release-color">
+            <span class="inline-flex items-center gap-8">
+              <svg class="w-16 h-16 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+                <circle cx="7" cy="7" r="4.5"></circle>
+                <path d="M10.5 10.5L13.5 13.5"></path>
+              </svg>
+              <span class="font-ui text-ui-sm" data-design-text-token="ui-sm">Search</span>
+            </span>
+          </button>
+        </div>
+
+        <!-- Files & Shared with me: 12 px outer insets, 36 px rows -->
+        <nav aria-label="Documents" class="px-12 pb-16 flex flex-col gap-16">
+          <div class="flex flex-col gap-4">
+            <span class="px-8 font-status text-status text-light-on-surface-secondary dark:text-dark-on-surface-secondary" data-design-text-token="status">Files</span>
+            <ul role="list" class="flex flex-col">
+              <!-- Selected Row: Research assistant.md with neutral fill, medium label, and 2 px leading ink mark -->
+              <li>
+                <button type="button" data-doc="Research assistant.md" aria-current="page" class="doc-row relative w-full h-[36px] pl-12 pr-8 rounded-action bg-light-surface-selected dark:bg-dark-surface-selected text-light-on-surface dark:text-dark-on-surface flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus">
+                  <span class="absolute left-0 top-8 bottom-8 border-l-2 border-light-on-surface dark:border-dark-on-surface" aria-hidden="true"></span>
+                  <span class="font-ui text-ui-md truncate" data-design-text-token="ui-md">Research assistant.md</span>
+                </button>
+              </li>
+              <li>
+                <button type="button" data-doc="Source notes.md" class="doc-row w-full h-[36px] pl-12 pr-8 rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color">
+                  <span class="font-ui text-ui-sm truncate" data-design-text-token="ui-sm">Source notes.md</span>
+                </button>
+              </li>
+              <li>
+                <button type="button" data-doc="Writing principles.md" class="doc-row w-full h-[36px] pl-12 pr-8 rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover flex items-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color">
+                  <span class="font-ui text-ui-sm truncate" data-design-text-token="ui-sm">Writing principles.md</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+
+          <!-- Separate Shared with me list -->
+          <div class="pt-8 border-t border-light-outline-rule dark:border-dark-outline-rule flex flex-col gap-4">
+            <span class="px-8 font-status text-status text-light-on-surface-secondary dark:text-dark-on-surface-secondary" data-design-text-token="status">Shared with me</span>
+            <ul role="list" class="flex flex-col">
+              <li>
+                <button type="button" data-doc="Eval rubric.md" class="doc-row w-full h-[36px] px-8 rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover flex items-center justify-between gap-8 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color">
+                  <span class="font-ui text-ui-sm truncate" data-design-text-token="ui-sm">Eval rubric.md</span>
+                  <span class="font-status text-status text-light-on-surface-secondary dark:text-dark-on-surface-secondary shrink-0" data-design-text-token="status">Viewer</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </nav>
+      </div>
+
+      <!-- Settings anchored at bottom -->
+      <div class="p-12 border-t border-light-outline-rule dark:border-dark-outline-rule">
+        <button id="btn-settings" type="button" class="w-full flex items-center gap-8 h-[36px] px-12 rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color">
+          <svg class="w-16 h-16 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="2.25"></circle>
+            <path d="M8 1.75v1.5M8 12.75v1.5M1.75 8h1.5M12.75 8h1.5M3.58 3.58l1.06 1.06M11.36 11.36l1.06 1.06M12.42 3.58l-1.06 1.06M4.64 11.36l-1.06 1.06"></path>
+          </svg>
+          <span class="font-ui text-ui-sm" data-design-text-token="ui-sm">Settings</span>
+        </button>
+      </div>
+    </aside>
+
+    <!-- 1184 px Workspace Region -->
+    <div id="workspace" class="flex-1 min-w-0 min-h-screen flex flex-col bg-light-surface dark:bg-dark-surface">
+
+      <!-- 56 px Document Header -->
+      <header class="h-[56px] px-16 border-b border-light-outline-rule dark:border-dark-outline-rule flex items-center justify-between gap-16 shrink-0">
+        <!-- Left: Sidebar toggle + Filename -->
+        <div class="flex items-center gap-8 min-w-0">
+          <button id="btn-toggle-sidebar" type="button" aria-label="Toggle sidebar" aria-expanded="true" aria-controls="sidebar" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" class="inline-flex items-center justify-center w-[36px] h-[36px] rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover active:bg-light-surface-selected dark:active:bg-dark-surface-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color ease-release-color shrink-0">
+            <svg class="w-16 h-16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="2" y="2.5" width="12" height="11" rx="1.5"></rect>
+              <path d="M6 2.5v11"></path>
+            </svg>
+          </button>
+
+          <nav id="doc-breadcrumb" aria-label="Document path" class="flex items-center gap-8 min-w-0 overflow-hidden">
+            <span id="doc-filename" class="font-ui text-ui-md text-light-on-surface dark:text-dark-on-surface truncate" data-design-text-token="ui-md">Research assistant.md</span>
+          </nav>
+        </div>
+
+        <!-- Right: Sync status (click to cycle states), 24 px M & S initials, quiet Share, More -->
+        <div class="flex items-center gap-12 shrink-0">
+          <!-- Sync status indicator -->
+          <button id="sync-status" type="button" title="Click to preview sync states" class="inline-flex items-center gap-8 h-[28px] px-8 rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-small-transition sync-effect-synced" aria-live="polite">
+            <span id="sync-icon-wrap" class="inline-flex items-center justify-center w-16 h-16 shrink-0" aria-hidden="true">
+              <svg id="sync-icon-check" class="w-16 h-16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M3.5 8.5l3 3 6-6.5"></path>
+              </svg>
+              <span id="sync-dot" class="sync-dot hidden w-8 h-8 rounded-full bg-current"></span>
+            </span>
+            <span id="sync-label" class="hidden sm:inline font-status text-status" data-design-text-token="status">All changes saved</span>
+          </button>
+
+          <!-- 24 px Collaborator initials: M (Lake) and S (Berry) -->
+          <div id="presence-avatars" class="flex items-center gap-4" aria-label="Active collaborators: Mira and Sam">
+            <span title="Mira (Editor)" class="w-24 h-24 rounded-full bg-light-collab-lake dark:bg-dark-collab-lake text-light-on-primary dark:text-dark-on-primary inline-flex items-center justify-center font-status text-status select-none" data-design-text-token="status">M</span>
+            <span title="Sam (Editor)" class="w-24 h-24 rounded-full bg-light-collab-berry dark:bg-dark-collab-berry text-light-on-primary dark:text-dark-on-primary inline-flex items-center justify-center font-status text-status select-none" data-design-text-token="status">S</span>
+          </div>
+
+          <!-- Quiet Share button -->
+          <button id="btn-share" type="button" data-component-id="button-secondary" data-component-type="button" data-component-variant="secondary" class="inline-flex items-center justify-center h-[36px] px-12 rounded-action bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface border border-light-outline-rule dark:border-dark-outline-rule hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover active:bg-light-surface-selected dark:active:bg-dark-surface-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color ease-release-color">
+            <span class="font-ui text-ui-md" data-design-text-token="ui-md">Share</span>
+          </button>
+
+          <!-- Named More button + anchored menu -->
+          <div class="relative inline-block" data-component-id="dropdown-menu-standard" data-component-type="dropdown-menu" data-component-variant="standard">
+            <button id="btn-more" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="more-menu" class="inline-flex items-center justify-center h-[36px] px-12 rounded-action bg-transparent text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover active:bg-light-surface-selected dark:active:bg-dark-surface-selected focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus transition-colors duration-release-color ease-release-color">
+              <span class="font-ui text-ui-md" data-design-text-token="ui-md">More</span>
+            </button>
+
+            <ul id="more-menu" role="menu" hidden class="absolute right-0 top-full mt-4 min-w-[192px] p-4 rounded-menu bg-light-surface dark:bg-dark-surface border border-light-outline-rule dark:border-dark-outline-rule text-light-on-surface dark:text-dark-on-surface flex flex-col gap-4 z-30">
+              <li role="none">
+                <button id="menu-view-source" role="menuitem" type="button" class="w-full flex items-center justify-between h-[36px] px-12 rounded-action hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus">
+                  <span class="font-ui text-ui-sm" data-design-text-token="ui-sm">View source</span>
+                </button>
+              </li>
+              <li role="separator" class="h-px bg-light-outline-rule dark:bg-dark-outline-rule my-4"></li>
+              <li role="none">
+                <button id="menu-copy-md" role="menuitem" type="button" class="w-full flex items-center justify-between h-[36px] px-12 rounded-action hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus">
+                  <span class="font-ui text-ui-sm" data-design-text-token="ui-sm">Copy Markdown</span>
+                </button>
+              </li>
+              <li role="none">
+                <button id="menu-download-md" role="menuitem" type="button" class="w-full flex items-center justify-between h-[36px] px-12 rounded-action hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus">
+                  <span class="font-ui text-ui-sm" data-design-text-token="ui-sm">Download Markdown</span>
+                </button>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </header>
+
+      <!-- Editor Canvas: 672 px centered at x=512 (256 sidebar + 256 left margin), H1 line box at y=120 (56 header + 64 top padding) -->
+      <main id="editor-main" class="flex-1 flex justify-center px-32 pt-64 pb-80">
+        <!-- Live Rendered Document -->
+        <article id="live-editor" contenteditable="true" spellcheck="true" aria-label="Document editor" class="w-full max-w-[672px] outline-none text-light-on-surface dark:text-dark-on-surface">
+          <h1 class="font-headline text-headline-lg mb-24 text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-lg">Research assistant</h1>
+
+          <p class="font-body text-body-lg mb-16 text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-lg">Help me understand how small teams maintain shared knowledge.</p>
+
+          <p class="font-body text-body-lg mb-32 text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-lg">Write for a reader who will use the findings to make a decision.</p>
+
+          <h2 class="font-headline text-headline-md mb-8 text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">Evidence</h2>
+
+          <ul class="list-disc pl-24 mb-32 flex flex-col gap-8 font-body text-body-lg text-light-on-surface dark:text-dark-on-surface">
+            <li data-design-text-token="body-lg">
+              Cite the <span class="collab-selection-lake">original source<span class="collab-caret-lake" aria-hidden="true"><span class="collab-tag-lake">Mira</span></span></span> for each factual claim.
+            </li>
+            <li data-design-text-token="body-lg">Separate an observation from your interpretation.</li>
+            <li data-design-text-token="body-lg">
+              Keep unresolved questions in <code class="font-code text-[0.88em] bg-light-surface-inset dark:bg-dark-surface-inset px-4 py-0 rounded-action">source-notes.md</code>.
+            </li>
+          </ul>
+
+          <h2 class="font-headline text-headline-md mb-8 text-light-on-surface dark:text-dark-on-surface" data-design-text-token="headline-md">When sources disagree</h2>
+
+          <p class="font-body text-body-lg mb-16 text-light-on-surface dark:text-dark-on-surface" data-design-text-token="body-lg">
+            Describe what each author measured and when. Keep both accounts until the difference can be explained.
+          </p>
+
+          <blockquote class="border-l-2 border-light-outline-rule dark:border-dark-outline-rule pl-16 font-body text-body-lg text-light-on-surface-secondary dark:text-dark-on-surface-secondary" data-design-text-token="body-lg">
+            A precise question is a useful outcome of research.
+          </blockquote>
+        </article>
+
+        <!-- Source Mode Editor (hidden by default, toggled via More -> View source) -->
+        <div id="source-editor-wrap" hidden class="w-full max-w-[672px]">
+          <textarea id="source-editor" aria-label="Markdown source" spellcheck="false" class="w-full min-h-[520px] bg-transparent border-0 p-0 resize-none font-code text-code-md text-light-on-surface dark:text-dark-on-surface focus:outline-none focus:ring-0"># Research assistant
+
+Help me understand how small teams maintain shared knowledge.
+
+Write for a reader who will use the findings to make a decision.
+
+## Evidence
+
+- Cite the original source for each factual claim.
+- Separate an observation from your interpretation.
+- Keep unresolved questions in `source-notes.md`.
+
+## When sources disagree
+
+Describe what each author measured and when. Keep both accounts
+until the difference can be explained.
+
+&gt; A precise question is a useful outcome of research.</textarea>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- Share Dialog (max 440 px, padding 24, radius 12) -->
+  <dialog id="share-dialog" data-component-id="modal-standard" data-component-type="modal" data-component-variant="standard" aria-labelledby="share-dialog-title" class="w-full max-w-[440px] p-24 rounded-dialog bg-light-surface dark:bg-dark-surface border border-light-outline-rule dark:border-dark-outline-rule text-light-on-surface dark:text-dark-on-surface m-auto">
+    <div class="flex flex-col gap-20">
+      <header class="flex items-start justify-between gap-16">
+        <div class="flex flex-col gap-4">
+          <h2 id="share-dialog-title" class="font-title text-dialog-title" data-design-text-token="dialog-title">Share Research assistant.md</h2>
+          <p class="font-ui text-ui-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary" data-design-text-token="ui-sm">Invite a collaborator by their exact username.</p>
+        </div>
+        <button id="share-close" type="button" aria-label="Close dialog" class="inline-flex items-center justify-center w-[36px] h-[36px] rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-light-focus dark:focus-visible:ring-dark-focus">
+          <svg class="w-16 h-16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8"></path>
+          </svg>
+        </button>
+      </header>
+
+      <form id="share-form" class="flex flex-col gap-16">
+        <div class="flex items-end gap-8">
+          <label class="flex-1 flex flex-col gap-8">
+            <span class="font-ui text-ui-md" data-design-text-token="ui-md">Username</span>
+            <input id="share-username" type="text" placeholder="nadia" class="h-[40px] px-12 rounded-action bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-ui text-ui-sm border border-light-outline dark:border-dark-outline placeholder:text-light-on-surface-secondary dark:placeholder:text-dark-on-surface-secondary focus:outline-none focus:border-light-focus dark:focus:border-dark-focus focus:ring-2 focus:ring-light-focus dark:focus:ring-dark-focus focus:ring-offset-2 focus:ring-offset-light-surface dark:focus:ring-offset-dark-surface">
+          </label>
+          <label class="flex flex-col gap-8">
+            <span class="font-ui text-ui-md" data-design-text-token="ui-md">Role</span>
+            <select id="share-role" class="h-[40px] px-12 rounded-action bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-ui text-ui-sm border border-light-outline dark:border-dark-outline focus:outline-none focus:border-light-focus dark:focus:border-dark-focus focus:ring-2 focus:ring-light-focus dark:focus:ring-dark-focus">
+              <option value="Editor">Editor</option>
+              <option value="Viewer">Viewer</option>
+            </select>
+          </label>
+        </div>
+
+        <div id="share-feedback" hidden class="px-12 py-8 rounded-action bg-light-confirmed dark:bg-dark-confirmed text-light-on-confirmed dark:text-dark-on-confirmed font-status text-status" role="status"></div>
+
+        <!-- Separate role list -->
+        <div class="pt-12 border-t border-light-outline-rule dark:border-dark-outline-rule flex flex-col gap-8">
+          <span class="font-status text-status text-light-on-surface-secondary dark:text-dark-on-surface-secondary" data-design-text-token="status">People with access</span>
+          <ul id="collaborator-list" class="flex flex-col gap-8">
+            <li class="flex items-center justify-between h-[36px]">
+              <div class="flex items-center gap-8">
+                <span class="w-24 h-24 rounded-full bg-light-collab-lake dark:bg-dark-collab-lake text-light-on-primary dark:text-dark-on-primary inline-flex items-center justify-center font-status text-status">M</span>
+                <span class="font-ui text-ui-sm" data-design-text-token="ui-sm">Mira</span>
+              </div>
+              <span class="font-ui text-ui-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary" data-design-text-token="ui-sm">Editor</span>
+            </li>
+            <li class="flex items-center justify-between h-[36px]">
+              <div class="flex items-center gap-8">
+                <span class="w-24 h-24 rounded-full bg-light-collab-berry dark:bg-dark-collab-berry text-light-on-primary dark:text-dark-on-primary inline-flex items-center justify-center font-status text-status">S</span>
+                <span class="font-ui text-ui-sm" data-design-text-token="ui-sm">Sam</span>
+              </div>
+              <span class="font-ui text-ui-sm text-light-on-surface-secondary dark:text-dark-on-surface-secondary" data-design-text-token="ui-sm">Editor</span>
+            </li>
+          </ul>
+        </div>
+
+        <footer class="flex items-center justify-end gap-8 pt-8">
+          <button id="share-cancel" type="button" class="inline-flex items-center justify-center h-[36px] px-12 rounded-action bg-transparent text-light-on-surface dark:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover">
+            <span class="font-ui text-ui-md" data-design-text-token="ui-md">Done</span>
+          </button>
+          <button type="submit" class="inline-flex items-center justify-center h-[36px] px-12 rounded-action bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary hover:bg-light-primary-hover dark:hover:bg-dark-primary-hover">
+            <span class="font-ui text-ui-md" data-design-text-token="ui-md">Share</span>
+          </button>
+        </footer>
+      </form>
+    </div>
+  </dialog>
+
+  <!-- Settings / Appearance Dialog -->
+  <dialog id="settings-dialog" aria-labelledby="settings-dialog-title" class="w-full max-w-[440px] p-24 rounded-dialog bg-light-surface dark:bg-dark-surface border border-light-outline-rule dark:border-dark-outline-rule text-light-on-surface dark:text-dark-on-surface m-auto">
+    <div class="flex flex-col gap-20">
+      <header class="flex items-center justify-between">
+        <h2 id="settings-dialog-title" class="font-title text-dialog-title" data-design-text-token="dialog-title">Appearance</h2>
+        <button id="settings-close" type="button" aria-label="Close appearance settings" class="inline-flex items-center justify-center w-[36px] h-[36px] rounded-action text-light-on-surface-secondary dark:text-dark-on-surface-secondary hover:text-light-on-surface dark:hover:text-dark-on-surface hover:bg-light-surface-hover dark:hover:bg-dark-surface-hover">
+          <svg class="w-16 h-16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <path d="M4 4l8 8M12 4l-8 8"></path>
+          </svg>
+        </button>
+      </header>
+
+      <div class="flex flex-col gap-16">
+        <div class="flex flex-col gap-8">
+          <span class="font-ui text-ui-md" data-design-text-token="ui-md">Theme</span>
+          <div class="grid grid-cols-2 gap-8">
+            <button id="theme-light" type="button" class="h-[36px] px-12 rounded-action border border-light-focus dark:border-dark-outline-rule bg-light-surface-selected dark:bg-dark-surface font-ui text-ui-md text-light-on-surface dark:text-dark-on-surface">Light</button>
+            <button id="theme-dark" type="button" class="h-[36px] px-12 rounded-action border border-light-outline-rule dark:border-dark-focus bg-light-surface dark:bg-dark-surface-selected font-ui text-ui-md text-light-on-surface dark:text-dark-on-surface">Dark</button>
+          </div>
+        </div>
+
+        <div class="flex flex-col gap-8">
+          <span class="font-ui text-ui-md" data-design-text-token="ui-md">Writing face</span>
+          <div class="grid grid-cols-2 gap-8">
+            <button id="face-geist" type="button" class="h-[36px] px-12 rounded-action border border-light-focus dark:border-dark-focus bg-light-surface-selected dark:bg-dark-surface-selected font-ui text-ui-md">Geist</button>
+            <button id="face-newsreader" type="button" class="h-[36px] px-12 rounded-action border border-light-outline-rule dark:border-dark-outline-rule bg-light-surface dark:bg-dark-surface font-prose text-ui-md">Newsreader</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+
+
+
+</body>

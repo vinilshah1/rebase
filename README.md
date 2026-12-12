@@ -1,153 +1,61 @@
 # Rebase
 
-## Setup Overview
+Rebase is a writing-first, real-time collaborative Markdown workspace for prompts, system instructions, agent skills and research context. This checkout runs the collaborative editing proof of concept. Phase 5 prepares the repository for production development.
 
-Rebase supports two development workflows:
+## Which document governs a decision?
 
-- **Standard setup:** Uses `uv`, Node.js, and locally installed services. Nix is not required.
-- **Nix setup:** Uses the provided Nix Flake and direnv configuration for a reproducible development environment.
+Phase numbers record when each document was produced. Its authority continues across later phases according to its scope.
 
-Both workflows use the same backend and frontend commands.
+1. The [Phase 2 production specification](docs/architecture/PHASE_2_PRODUCTION_SPEC.md) governs production technical behaviour.
+2. The [Phase 1 archive](docs/architecture/phase-1/README.md) records the distributed systems architecture, its rationale, review and handover.
+3. The permanent [Phase 0 PoC specification](PHASE_0_POC_SPEC.md) and the PoC implementation record the foundational editing behaviour validated so far.
+4. [BRAND.md](docs/design/BRAND.md) governs visual identity and interaction design.
+5. The [approved Stitch screens](docs/design/STITCH.md) govern the composition of the application views they cover.
+6. Generated Stitch HTML provides implementation reference material. The handover identifies its source and limitations.
+7. Accepted implementation decisions can supplement these documents. Record conflicts and obtain an owner decision before implementing anything that would override a specification.
 
----
+See the [bootstrap record](docs/development/BOOTSTRAP.md) for migration details, open decisions and how to resume Phase 5.
 
-## Option 1: Standard Setup (Without Nix)
+## Run the PoC locally
 
-### Prerequisites
+The Nix flake provides Python 3.13, uv, Node.js 22 and the repository's quality tools on x86_64-linux. Run `nix develop` from the repository root in each terminal. With direnv, review the repository's `.envrc`, copy `.env.example` to `.env` on a fresh checkout, and run `direnv allow`. The external Stitch credential is optional for running the PoC.
 
-- Python 3.13+
-- [uv](https://docs.astral.sh/uv/)
-- Node.js 22+
-- PostgreSQL 16+
-- Redis
+For a conventional setup, use Python 3.13.x, uv and Node.js 22 with npm. Use the same startup commands below. The PoC stores rooms in process memory. Restarting the backend clears documents. PostgreSQL and Valkey are planned for production.
 
-Ensure PostgreSQL and Redis are installed, running, and configured for your local environment.
+In one terminal, start the ASGI server. Keep a single worker and leave automatic reload off.
 
-### 1. Backend Setup
-
-Navigate to the backend directory:
-
-```bash
+```sh
 cd backend
+uv sync --locked
+uv run uvicorn core.asgi:application --host 127.0.0.1 --port 8000
 ```
 
-Create the virtual environment and install dependencies:
+To activate the installed backend environment for interactive work, use `source .venv/bin/activate` from `backend/`.
 
-```bash
-uv sync
-```
+In another terminal, start the frontend.
 
-Activate the virtual environment:
-
-```bash
-source .venv/bin/activate
-```
-
-Run database migrations once database configuration is implemented:
-
-```bash
-python manage.py migrate
-```
-
-Start the Django development server:
-
-```bash
-python manage.py runserver
-```
-
-### 2. Frontend Setup
-
-Open a separate terminal and navigate to the frontend directory:
-
-```bash
+```sh
 cd frontend
-```
-
-Install dependencies:
-
-```bash
-npm install
-```
-
-Start the Vite development server:
-
-```bash
+npm ci
 npm run dev
 ```
 
----
+Open Vite's local URL in two tabs with the same `?room=demo` query. The frontend proxies WebSockets to port 8000. Both clients should see edits to that room.
 
-## Option 2: Reproducible Setup (Using Nix)
+## Quality checks
 
-Rebase includes a Nix Flake that provides a consistent development environment.
+After installing the locked dependencies, run `./scripts/check.sh` from the repository root in the Nix shell. A conventional environment also needs `ruff` and `basedpyright` on PATH. It runs Ruff, basedpyright, pytest, the frontend's `tsc --noEmit` command and Vitest. The production build is a separate frontend package script.
 
-### Prerequisites
+## Repository layout
 
-- [Nix](https://nixos.org/) with Flakes enabled
-- [direnv](https://direnv.net/) (optional, for automatic environment activation)
-
-### 1. Enter the Development Environment
-
-From the repository root:
-
-```bash
-nix develop
-```
-
-If direnv is configured, the development environment activates automatically when entering the repository.
-
-### 2. Start the Backend
-
-```bash
-cd backend
-uv sync
-uv run python manage.py runserver
-```
-
-### 3. Start the Frontend
-
-In a separate terminal:
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
----
-
-## Quality Assurance & Linting
-
-Rebase provides a repository-level check script for running the project's quality checks.
-
-From the repository root:
-
-```bash
-./scripts/check.sh
-```
-
-The script runs:
-
-- **Ruff:** Python linting
-- **basedpyright:** Python static type checking
-- **pytest:** Python tests
-- **TypeScript:** Frontend type checking
-- **Vitest:** Frontend tests
-
-All checks should pass before submitting changes.
-
----
-
-## Project Structure
-
-```text
-rebase/
-├── backend/          # Django and Channels backend
-├── frontend/         # React, TypeScript, and Vite frontend
-├── scripts/          # Development and quality-assurance scripts
-├── flake.nix         # Reproducible Nix development environment
-├── flake.lock        # Locked Nix dependencies
-├── .env.example      # Environment variable template
-├── .envrc            # direnv configuration
-└── README.md
-```
+| Path | Contents |
+| --- | --- |
+| `backend/` | Django Channels ASGI application and synchronization tests |
+| `frontend/` | React, TypeScript, CodeMirror and Vite client |
+| `shared/fixtures/` | Editing vectors shared across languages |
+| `PHASE_0_POC_SPEC.md` | Permanent historical PoC specification |
+| `docs/architecture/` | Production specification and historical archives |
+| `docs/design/` | Brand rules, approved Stitch views and design handover |
+| `docs/development/` | Bootstrap progress and session recovery |
+| `scripts/check.sh` | Repository quality gate |
+| `flake.nix`, `flake.lock`, `.envrc`, `.env.example` | Development environment and local setup |

@@ -4,7 +4,7 @@
 
 This is a decision backlog, not a commitment to build every item. Keep the first production implementation small, correct and demonstrable. Revisit these items only after the baseline works, or when an explicit product requirement or measured bottleneck justifies them.
 
-The accepted baseline is recorded in [`ARCHITECTURE.md`](ARCHITECTURE.md). The historical PoC limitations in [`SPEC.md`](SPEC.md) are not automatically production deferrals.
+The accepted baseline is recorded in [`PHASE_1_ARCHITECTURE.md`](PHASE_1_ARCHITECTURE.md). The historical PoC limitations in [`PHASE_0_POC_SPEC.md`](../../../PHASE_0_POC_SPEC.md) are not automatically production deferrals.
 
 ## 1. Deliberately deferred architecture and scaling work
 
