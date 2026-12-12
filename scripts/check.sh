@@ -24,10 +24,10 @@ fi
 
 cd "$ROOT/frontend"
 
-echo "==> rebase: TypeScript"
-npx tsc --noEmit
-
 echo "==> rebase: Vitest"
 npx vitest run --passWithNoTests
+
+echo "==> rebase: TypeScript and production build"
+npm run build
 
 echo "==> rebase: All checks passed"
