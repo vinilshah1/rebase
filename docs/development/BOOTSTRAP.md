@@ -3,8 +3,8 @@
 | Step | Branch and pull request | Handoff |
 | --- | --- | --- |
 | 1. Repository bootstrap and design handover | [PR #2 · chore/repository-bootstrap → dev](https://github.com/vinilshah1/rebase/pull/2) | Completed and merged into dev at `83e24e0`. The authorized deployment amendment landed at `1365b3c`. |
-| 2. Lightweight development workflow | [chore/development-workflow → dev](https://github.com/vinilshah1/rebase/pulls?q=is%3Apr+head%3Achore%2Fdevelopment-workflow) | One Codex agent, three focused skills and a shared local and CI quality gate. |
-| 3. Production implementation roadmap | Pending | After step 2 merges and the owner instructs continuation, build the production implementation roadmap and map requirements to tasks and tests. |
+| 2. Lightweight development workflow | [PR #3 · chore/development-workflow → dev](https://github.com/vinilshah1/rebase/pull/3) | Merged at `220a96f`. One Codex agent, three focused skills and a shared local and CI quality gate. |
+| 3. Production implementation roadmap | [docs/production-roadmap → dev](https://github.com/vinilshah1/rebase/pulls?q=is%3Apr+head%3Adocs%2Fproduction-roadmap) | [Roadmap](ROADMAP.md) ready for owner review. Phase 5 completes when this PR merges. |
 
 ## Migration record
 
@@ -21,7 +21,7 @@ Vinil Shah explicitly authorized removing the AWS-only deployment requirement du
 
 ## Resume
 
-Inspect Git status, branch, remote `dev`, open PRs and the merged status of the step above. Read the root `AGENTS.md`, [README](../../README.md) and this record. The multi-agent orchestration plan was cancelled. Use a single Codex agent and let the owner switch models when needed. Follow AGENTS.md for validation and publication. Verify the workflow PR merged before starting PR 3.
+Inspect Git status, branch, remote `dev`, open PRs and the merged status of the step above. Read the root `AGENTS.md`, [README](../../README.md) and this record. The multi-agent orchestration plan was cancelled. Use a single Codex agent and let the owner switch models when needed. Follow AGENTS.md for validation and publication. After the roadmap PR merges, use the roadmap to begin production implementation at A01.
 
 For squash merges of AI-assisted work, retain Vinil Shah as the primary author and keep the following trailer after a blank line in the final commit message. GitHub displays this bot as a linked co-author on an [OpenAI Codex commit](https://github.com/openai/codex/commit/2bced810da2c989b5acf1987e48b824fa121817a).
 
