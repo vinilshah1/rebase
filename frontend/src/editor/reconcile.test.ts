@@ -1,3 +1,5 @@
+/// <reference types="node" />
+
 import { describe, expect, it } from 'vitest'
 import { ChangeSet, Text } from '@codemirror/state'
 import { ElementIdGenerator, IdList } from 'articulated'
@@ -21,7 +23,7 @@ function invariant(s: ReconcileState) {
   expect(s.text.length).toBe(s.localIdList.length)
   expect(s.serverState.text.length).toBe(s.serverState.idList.length)
 }
-function remote(s: ReconcileState, content = 'R'): ServerOp {
+function remote(s: ReconcileState, content = 'R'): Extract<ServerOp, { type: 'insert' }> {
   return { type: 'insert', clientId: 'remote', opId: 'remote', beforeId: null, newId: { bunchId: 'remote', counter: 0 }, count: content.length, content, seq: s.lastSeq + 1 }
 }
 describe('reconciliation', () => {

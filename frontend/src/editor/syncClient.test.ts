@@ -23,7 +23,10 @@ vi.mock('@codemirror/view', async importOriginal => {
       this.state = tr.state
       this.transactions.push(tr)
       const update = { state: this.state, startState, transactions: [tr], docChanged: tr.docChanged, changes: tr.changes }
-      for (const listener of this.state.facet(original.EditorView.updateListener)) listener(update as import('@codemirror/view').ViewUpdate)
+      // This DOM-free double supplies the fields the sync client reads.
+      for (const listener of this.state.facet(original.EditorView.updateListener)) {
+        listener(update as unknown as import('@codemirror/view').ViewUpdate)
+      }
     }
     destroy() { this.destroyed = true }
   }

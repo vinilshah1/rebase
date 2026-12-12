@@ -44,7 +44,7 @@ Open Vite's local URL in two tabs with the same `?room=demo` query. The frontend
 
 ## Quality checks
 
-After installing the locked dependencies, run `./scripts/check.sh` from the repository root in the Nix shell. A conventional environment also needs `ruff` and `basedpyright` on PATH. It runs Ruff, basedpyright, pytest, the frontend's `tsc --noEmit` command and Vitest. The production build is a separate frontend package script.
+After installing the locked dependencies, run `./scripts/check.sh` from the repository root in the Nix shell. A conventional environment also needs `ruff` and `basedpyright` on PATH. It runs Ruff, basedpyright, pytest, Vitest and the frontend production build, which checks TypeScript with `tsc -b` before bundling with Vite.
 
 ## Repository layout
 
