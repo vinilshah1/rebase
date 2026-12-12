@@ -1,6 +1,6 @@
 # Stitch design handover
 
-**Rebase Markdown Workspace Prototype** is the approved design project, ID `9606434182691173728`. [BRAND.md](BRAND.md) governs typography, colour, motion and interaction. The application screens below govern composition at the indicated sizes. The [production specification](../architecture/PRODUCTION_SPEC.md) governs permissions, document state and recovery behaviour. These mappings describe UI states and leave application URLs open.
+**Rebase Markdown Workspace Prototype** is the approved design project, ID `9606434182691173728`. [BRAND.md](BRAND.md) governs typography, colour, motion and interaction. The application screens below govern composition at the indicated sizes. The [production specification](../architecture/PHASE_2_PRODUCTION_SPEC.md) governs permissions, document state and recovery behaviour. These mappings describe UI states and leave application URLs open.
 
 | Screen | Stitch screen ID | Composition or state it covers |
 | --- | --- | --- |

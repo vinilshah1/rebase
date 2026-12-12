@@ -2,15 +2,15 @@
 
 | Step | Branch and pull request | Handoff |
 | --- | --- | --- |
-| 1. Repository bootstrap and design handover | [chore/repository-bootstrap → dev](https://github.com/vinilshah1/rebase/pulls?q=is%3Apr+base%3Adev+head%3Achore%2Frepository-bootstrap) | Audit, archive, setup instructions and Stitch handover prepared from `dev@9652fb5`. Owner reviews and merges. |
+| 1. Repository bootstrap and design handover | [PR #2 · chore/repository-bootstrap → dev](https://github.com/vinilshah1/rebase/pull/2) | Audit, archive, setup instructions and Stitch handover prepared from `dev@9652fb5`. Owner reviews and merges. |
 | 2. Agent infrastructure and engineering workflow | Pending | Start from merged `dev` only after owner instruction. Configure agents, skills, workflow and CI. |
 | 3. Production implementation roadmap | Pending | After step 2 merges and the owner instructs continuation, trace requirements to tasks and exercise the configured agents. |
 
 ## Migration record
 
-- The permanent root `SPEC.md` was restored byte-for-byte from the interrupted checkout's archive. Its archive copy at `docs/architecture/poc/SPEC.md` and the Phase 1 handover copy are retained.
-- The five tracked files formerly under `rebase-phase1-final/` now live in [the Phase 1 archive](../architecture/phase-1/README.md). Four retain their names. The handover's `SPEC.md` is `POC_SPEC_REFERENCE.md`. Only the PoC links in `ARCHITECTURE.md` and `FUTURE.md` were adjusted. The diagram matches the tracked original byte-for-byte.
-- The earlier handover reported that `architecture(1).svg` matched the original. That numbered file and the old untracked `rebase-phase-2-final/` directory were already absent at resumption. The incoming [production specification](../architecture/PRODUCTION_SPEC.md) and [brand document](../design/BRAND.md) are preserved byte-for-byte as received.
+- The permanent [Phase 0 PoC specification](../../PHASE_0_POC_SPEC.md) preserves the original bytes. Pairwise comparisons matched the two archived copies to the root file. All three had SHA-256 `e54eb1bb730dfc39d0a1aaabf2ccf2bc7e96e7b362896d17d00712efe1c33b05`. The redundant copies and the empty PoC archive directory were removed.
+- The distributed systems architecture, deferred work, handover and diagram from `rebase-phase1-final/` now have phase-qualified names in [the Phase 1 archive](../architecture/phase-1/README.md). The diagram matches the tracked original byte-for-byte.
+- The earlier handover reported that `architecture(1).svg` matched the original. That numbered file and the old untracked `rebase-phase-2-final/` directory were already absent at resumption. The [Phase 2 production specification](../architecture/PHASE_2_PRODUCTION_SPEC.md) and [brand document](../design/BRAND.md) received filename-reference corrections only.
 - The root README combines the interrupted source hierarchy with working PoC setup instructions. The single-worker ASGI server and in-memory rooms explain why the historical database and migration prerequisites were removed from startup.
 - The [Stitch handover](../design/STITCH.md) records all seven screens, the local Live Editor excerpt and the missing screenshot references. The project config uses the external Stitch key by environment-variable name.
 - The unchanged quality gate passed outside the restricted sandbox (135 pytest and 24 Vitest tests). The initial restricted run stopped during pytest with WebSocket and fixture failures.

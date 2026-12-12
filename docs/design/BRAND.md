@@ -15,7 +15,7 @@ Rebase is a collaborative Markdown workspace for the documents people give to la
 | The mark has three open strokes. The larger illustration has 17 ordered curves, three accent strokes and periodically shortened right ends. The collaboration illustration brings two edits into a shared passage. | Keep the three-stroke silhouette and the ragged right edge of the larger drawing. Let the intervals between baselines change as independent contributions settle into order. |
 | The simulated editor shows a research folder, a rendered/source switch, Mira and Sam, sharing and sync status. Its lead sentence types itself. | Carry the recognizable document, tree and collaborators into prototypes. Real writing appears at input speed. Keep narrative copy and simulated typing outside the editor. |
 
-Local evidence comes from `src/styles/global.css`, `src/lib/identity.mjs`, `src/components/{Mark,Convergence,Editor}.astro`, `src/pages/index.astro` and `public/og.png`. Product boundaries and state semantics follow `PRODUCTION_SPEC.md`, especially §§1, 5, 9–10. [Existing Rebase website](https://getrebase.tech/)
+Local evidence comes from `src/styles/global.css`, `src/lib/identity.mjs`, `src/components/{Mark,Convergence,Editor}.astro`, `src/pages/index.astro` and `public/og.png`. Product boundaries and state semantics follow `PHASE_2_PRODUCTION_SPEC.md`, especially §§1, 5, 9–10. [Existing Rebase website](https://getrebase.tech/)
 
 ### Reading the references
 

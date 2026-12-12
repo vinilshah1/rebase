@@ -2,7 +2,7 @@
 
 **Status:** Phase 2 frozen implementation specification · 5 December 2026. Independent review conditions incorporated; implementation and acceptance tests pending.
 
-**Authority:** `ARCHITECTURE.md` (final Phase 1, second-review conditions incorporated) defines topology and invariants. This file makes implementation choices within that baseline. `SPEC.md` is the historical PoC algorithm and test oracle; production behavior here supersedes PoC-only transport, auth, recovery and editor limitations. `FUTURE.md` defines deferred scope; `HANDOVER.md` records the reviews. Do not overwrite the PoC spec or change the synchronization algorithm. Any real contradiction must be surfaced before implementing the affected slice.
+**Authority:** `PHASE_1_ARCHITECTURE.md` (final Phase 1, second-review conditions incorporated) defines topology and invariants. This file makes implementation choices within that baseline. `PHASE_0_POC_SPEC.md` is the historical PoC algorithm and test oracle; production behavior here supersedes PoC-only transport, auth, recovery and editor limitations. `PHASE_1_FUTURE.md` defines deferred scope; `PHASE_1_HANDOVER.md` records the reviews. Do not overwrite the PoC spec or change the synchronization algorithm. Any real contradiction must be surfaced before implementing the affected slice.
 
 **Goal:** ship a durable real-time Markdown editor with document-level sharing, reconnect, distributed sequencing and independent gateway/worker scaling; not a general-purpose distributed database. AWS-only deployment, K3s preferred, Nix/direnv retained. Infrastructure, precise toolchain lockfiles, visual design and agent configuration are subsequent phases. No implementation or benchmark results are claimed here.
 
@@ -302,4 +302,4 @@ References for vendor contracts (not evidence of Rebase performance):
 - PostgreSQL 18 isolation and locks: https://www.postgresql.org/docs/18/transaction-iso.html ; https://www.postgresql.org/docs/18/explicit-locking.html ; timeouts: https://www.postgresql.org/docs/18/runtime-config-client.html
 - Valkey Pub/Sub: https://valkey.io/topics/pubsub/
 - CodeMirror API: https://codemirror.net/docs/ref/
-- Project source contracts: final ARCHITECTURE.md, historical SPEC.md, FUTURE.md, HANDOVER.md (reviewed in this design pass).
+- Project source contracts: final PHASE_1_ARCHITECTURE.md, historical PHASE_0_POC_SPEC.md, PHASE_1_FUTURE.md, PHASE_1_HANDOVER.md (reviewed in this design pass).

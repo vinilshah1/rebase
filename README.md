@@ -4,9 +4,11 @@ Rebase is a writing-first, real-time collaborative Markdown workspace for prompt
 
 ## Which document governs a decision?
 
-1. The [production specification](docs/architecture/PRODUCTION_SPEC.md) governs production technical behaviour.
-2. The [Phase 1 archive](docs/architecture/phase-1/README.md) records the architectural rationale, review and handover.
-3. The permanent [root PoC specification](SPEC.md) and the PoC implementation record the foundational editing behaviour validated so far.
+Phase numbers record when each document was produced. Its authority continues across later phases according to its scope.
+
+1. The [Phase 2 production specification](docs/architecture/PHASE_2_PRODUCTION_SPEC.md) governs production technical behaviour.
+2. The [Phase 1 archive](docs/architecture/phase-1/README.md) records the distributed systems architecture, its rationale, review and handover.
+3. The permanent [Phase 0 PoC specification](PHASE_0_POC_SPEC.md) and the PoC implementation record the foundational editing behaviour validated so far.
 4. [BRAND.md](docs/design/BRAND.md) governs visual identity and interaction design.
 5. The [approved Stitch screens](docs/design/STITCH.md) govern the composition of the application views they cover.
 6. Generated Stitch HTML provides implementation reference material. The handover identifies its source and limitations.
@@ -51,7 +53,7 @@ After installing the locked dependencies, run `./scripts/check.sh` from the repo
 | `backend/` | Django Channels ASGI application and synchronization tests |
 | `frontend/` | React, TypeScript, CodeMirror and Vite client |
 | `shared/fixtures/` | Editing vectors shared across languages |
-| `SPEC.md` | Permanent historical PoC specification |
+| `PHASE_0_POC_SPEC.md` | Permanent historical PoC specification |
 | `docs/architecture/` | Production specification and historical archives |
 | `docs/design/` | Brand rules, approved Stitch views and design handover |
 | `docs/development/` | Bootstrap progress and session recovery |
