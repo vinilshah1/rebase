@@ -9,7 +9,7 @@
 
 Rebase is a real-time collaborative Markdown editor based on Matthew Weidner's centralized server-reconciliation algorithm, rather than OT or a black-box CRDT library. The objective is a correct, durable, horizontally scalable application that can be implemented and demonstrated within the portfolio project's constraints.
 
-The synchronization PoC is the algorithmic baseline; its original [`SPEC.md`](SPEC.md) remains unchanged. That document calls the PoC “Phase 1”; in the subsequent roadmap, **Phase 1 refers to the horizontal-scaling design** recorded here. The PoC's single-process assumptions, in-memory broadcast, reload-only recovery and other PoC-only limitations do not define the production implementation. Phase 2 will specify the production protocol and data model.
+The synchronization PoC is the algorithmic baseline; its original [`SPEC.md`](../../../SPEC.md) remains unchanged. That document calls the PoC “Phase 1”; in the subsequent roadmap, **Phase 1 refers to the horizontal-scaling design** recorded here. The PoC's single-process assumptions, in-memory broadcast, reload-only recovery and other PoC-only limitations do not define the production implementation. Phase 2 will specify the production protocol and data model.
 
 ## 2. System structure
 
