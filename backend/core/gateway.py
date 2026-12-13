@@ -4,6 +4,8 @@ import os
 
 from channels.generic.websocket import AsyncWebsocketConsumer
 from channels.routing import ProtocolTypeRouter
+from channels.security.websocket import OriginValidator
+from django.conf import settings
 from django.core.asgi import get_asgi_application
 
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "core.production")
@@ -18,5 +20,8 @@ class ClosedGateway(AsyncWebsocketConsumer):
 
 
 application = ProtocolTypeRouter(
-    {"http": django_asgi_application, "websocket": ClosedGateway.as_asgi()}
+    {
+        "http": django_asgi_application,
+        "websocket": OriginValidator(ClosedGateway.as_asgi(), [settings.PUBLIC_ORIGIN]),
+    }
 )
