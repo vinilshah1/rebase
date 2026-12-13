@@ -132,6 +132,36 @@ unset POSTGRES_PASSWORD REBASE_DB_PASSWORD REBASE_VALKEY_PASSWORD REBASE_VALKEY_
 unset DJANGO_SETTINGS_MODULE
 ```
 
+## Accounts API and private administration
+
+Apply the production migrations before starting the API. Set `REBASE_TURNSTILE_SECRET_KEY` externally for public signup. Configure the Turnstile widget for the public app hostname and the `signup` action. The API sends verification to Siteverify and uses the existing Valkey service to reject concurrent reuse. Signup fails closed when verification or its replay check is unavailable. [Cloudflare token validation](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)
+
+- `GET /api/v1/auth/csrf` returns `csrfToken`. Send it in `X-CSRFToken` with same-origin cookies for signup, login and logout. Obtain a fresh token after successful signup or login.
+- `POST /api/v1/auth/signup` accepts `username`, `email`, `password` and `turnstileToken`. It creates the account and personal workspace, returns 201 and establishes a session.
+- `POST /api/v1/auth/login` accepts `username` and `password`. Successful login rotates the session. `GET /api/v1/auth/me` returns the current `id`, `username`, `email` and `workspaceId`. `POST /api/v1/auth/logout` clears the session and returns 204.
+- Public auth sessions expire seven days after sign-in. Signup and login have separate process-local limits with a burst of five attempts and one attempt refilled every 12 seconds. Limits apply by client address and normalized account identifier. Configure Uvicorn to trust only the ingress addresses that overwrite forwarding headers.
+
+Run Django admin on its own private listener. Set `REBASE_PRIVATE_ADMIN_ORIGIN` to a distinct HTTPS administration hostname and keep this listener out of the public Pages proxy and Lightsail ingress routes. Expose it through authorized private access only. Use the private TLS endpoint to serve the collected static assets and reach `/admin/`. Create the initial admin account interactively.
+
+```sh
+cd backend
+uv run --locked python manage.py migrate --settings=core.production
+uv run --locked python manage.py createsuperuser --settings=core.private_admin
+uv run --locked python manage.py collectstatic --noinput --settings=core.private_admin
+uv run --locked python manage.py check --deploy --fail-level WARNING --settings=core.private_admin
+DJANGO_SETTINGS_MODULE=core.private_admin uv run --locked uvicorn core.api:application \
+  --host 127.0.0.1 --port 8012 --proxy-headers --forwarded-allow-ips=127.0.0.1
+```
+
+The example trusts a private TLS proxy on loopback. Use the actual private proxy address in deployment. Keep its listener separate from the public proxy and overwrite forwarded headers at the proxy.
+
+Run the account acceptance tests using the disposable services from the preceding section. Pytest creates an isolated PostgreSQL test database. Siteverify replies are simulated and the replay check uses the real Valkey instance.
+
+```sh
+cd backend
+DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q accounts/test_accounts.py
+```
+
 ## Quality checks
 
 After installing the locked dependencies, run `./scripts/check.sh` from the repository root in the Nix shell. A conventional environment also needs `ruff` and `basedpyright` on PATH. It runs Ruff, basedpyright, pytest, Vitest and the frontend production build, which checks TypeScript with `tsc -b` before bundling with Vite.

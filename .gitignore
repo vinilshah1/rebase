@@ -68,3 +68,6 @@ desktop.ini
 *.temp
 tmp/
 temp/
+
+# Collected Django administration assets
+/backend/staticfiles/

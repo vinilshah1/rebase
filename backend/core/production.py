@@ -1,35 +1,82 @@
 """Settings shared by the production API, gateway and sequencer."""
 
 import os
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from django.core.exceptions import ImproperlyConfigured
 
+
+def https_hostname(value: str) -> str:
+    origin = urlsplit(value)
+    if (
+        origin.scheme != "https"
+        or not origin.hostname
+        or origin.username is not None
+        or origin.path
+        or origin.query
+        or origin.fragment
+    ):
+        raise ImproperlyConfigured("Expected an HTTPS origin")
+    return origin.hostname
+
+
 SECRET_KEY = os.environ["REBASE_SECRET_KEY"]
 DEBUG = False
 PUBLIC_ORIGIN = os.environ["REBASE_PUBLIC_ORIGIN"]
-origin = urlsplit(PUBLIC_ORIGIN)
-if (
-    origin.scheme != "https"
-    or not origin.hostname
-    or origin.username is not None
-    or origin.path
-    or origin.query
-    or origin.fragment
-):
-    raise ImproperlyConfigured("REBASE_PUBLIC_ORIGIN must be an HTTPS origin")
-ALLOWED_HOSTS = [origin.hostname]
+TURNSTILE_HOSTNAME = https_hostname(PUBLIC_ORIGIN)
+TURNSTILE_SECRET_KEY = os.environ.get("REBASE_TURNSTILE_SECRET_KEY", "")
+ALLOWED_HOSTS = [TURNSTILE_HOSTNAME]
 CSRF_TRUSTED_ORIGINS = [PUBLIC_ORIGIN]
 
-INSTALLED_APPS = ["channels", "sync"]
+INSTALLED_APPS = [
+    "django.contrib.admin",
+    "django.contrib.auth",
+    "django.contrib.contenttypes",
+    "django.contrib.sessions",
+    "django.contrib.messages",
+    "django.contrib.staticfiles",
+    "accounts",
+    "channels",
+    "sync",
+]
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
 ]
+AUTH_USER_MODEL = "accounts.User"
+AUTH_PASSWORD_VALIDATORS = [
+    {"NAME": f"django.contrib.auth.password_validation.{validator}"}
+    for validator in (
+        "UserAttributeSimilarityValidator",
+        "MinimumLengthValidator",
+        "CommonPasswordValidator",
+        "NumericPasswordValidator",
+    )
+]
+CSRF_FAILURE_VIEW = "accounts.views.csrf_failure"
 ROOT_URLCONF = "core.production_urls"
 ASGI_APPLICATION = "core.api.application"
+TEMPLATES = [
+    {
+        "BACKEND": "django.template.backends.django.DjangoTemplates",
+        "APP_DIRS": True,
+        "OPTIONS": {
+            "context_processors": [
+                "django.template.context_processors.request",
+                "django.contrib.auth.context_processors.auth",
+                "django.contrib.messages.context_processors.messages",
+            ],
+        },
+    },
+]
+STATIC_URL = "/static/"
+STATIC_ROOT = Path(__file__).resolve().parent.parent / "staticfiles"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 TIME_ZONE = "UTC"
 USE_TZ = True
@@ -45,6 +92,10 @@ SESSION_COOKIE_SECURE = True
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_AGE = 7 * 24 * 60 * 60
+SESSION_SAVE_EVERY_REQUEST = False
+DATA_UPLOAD_MAX_MEMORY_SIZE = 16 * 1024
 
 DATABASES = {
     "default": {
@@ -67,11 +118,22 @@ DATABASES = {
     },
 }
 
+VALKEY_URL = os.environ["REBASE_VALKEY_URL"]
+CACHES = {
+    "default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"},
+    "signup_replay": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": VALKEY_URL,
+        "KEY_PREFIX": "rebase:v2:signup",
+        "OPTIONS": {"socket_connect_timeout": 2, "socket_timeout": 2},
+    },
+}
+
 CHANNEL_LAYERS = {
     "default": {
         "BACKEND": "channels_redis.core.RedisChannelLayer",
         "CONFIG": {
-            "hosts": [os.environ["REBASE_VALKEY_URL"]],
+            "hosts": [VALKEY_URL],
             "prefix": "rebase:v2",
             "capacity": 512,
             "expiry": 10,

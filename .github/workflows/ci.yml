@@ -33,6 +33,7 @@ jobs:
           DJANGO_SETTINGS_MODULE: core.production
           REBASE_SECRET_KEY: ci-only-9vk!a9#Wpq*C4wbHv_9aZA-5hvMYPgv9!9TGYk7^tfv
           REBASE_PUBLIC_ORIGIN: https://rebase.example
+          REBASE_PRIVATE_ADMIN_ORIGIN: https://admin.rebase.example
           REBASE_DB_NAME: rebase
           REBASE_DB_USER: rebase
           REBASE_DB_PASSWORD: unused-ci
@@ -42,4 +43,5 @@ jobs:
           nix develop --no-write-lock-file --command bash -euc '
             cd backend
             uv run --locked python manage.py check --deploy --fail-level WARNING
+            uv run --locked python manage.py check --deploy --fail-level WARNING --settings=core.private_admin
           '
