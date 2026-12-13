@@ -76,7 +76,7 @@ tls-key-file /run/rebase/valkey.key
 tls-ca-cert-file /run/rebase/valkey.crt
 tls-auth-clients no
 user default off
-user rebase on >$REBASE_VALKEY_PASSWORD ~rebase:v2* +@all
+user rebase on >$REBASE_VALKEY_PASSWORD ~rebase:v2* &rebase:v2:* +@all
 save ""
 appendonly no
 EOF_VALKEY
@@ -160,6 +160,22 @@ Run the account acceptance tests using the disposable services from the precedin
 ```sh
 cd backend
 DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q accounts/test_accounts.py
+```
+
+## Workspace and sharing API
+
+The production API exposes the owner’s folder tree at `GET /api/v1/workspace/tree`. The response includes `workspaceId`, `folders` with `parentId`, and `documents` with `folderId`. A null parent or folder places the item at the root. Within each list the API orders names case-insensitively, then by UUID. Clients display folders before documents among siblings.
+
+- Create folders with `name` and optional `parentId`, or create documents with `title` and optional `folderId`. Use the same fields on PATCH to rename or move an item. Folder deletion requires an empty folder. Document deletion permanently removes its grants inside the same transaction.
+- Editors and viewers may read authorized document metadata. Their responses and `GET /api/v1/documents/shared` omit workspace and folder identifiers.
+- Shared documents and owner-only permission lists accept `limit` and `cursor` and return `items` and `nextCursor`. The default page size is 50 and the maximum is 100. Pass back the returned UUID cursor for the next page.
+- Look up eligible users by exact username at `GET /api/v1/users/lookup?username=...`. An owner can PUT an `editor` or `viewer` role or DELETE the grant at `/api/v1/documents/{id}/permissions/{userId}`.
+
+Run the workspace acceptance tests against the disposable services after applying migrations. `./scripts/check.sh` also runs the shared shard vectors in Python and TypeScript.
+
+```sh
+cd backend
+DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q documents/test_workspace.py
 ```
 
 ## Quality checks

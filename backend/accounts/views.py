@@ -1,37 +1,20 @@
-import json
-from collections.abc import Callable
-from functools import wraps
-from ipaddress import ip_address
 from typing import cast
 
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.contrib.auth.validators import UnicodeUsernameValidator
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError, InterfaceError, OperationalError, transaction
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest, HttpResponse, JsonResponse
 from django.middleware.csrf import get_token
 from django.utils.cache import add_never_cache_headers
-from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
+
+from core.http import client_ip, endpoint, error, json_object, rate_error, unauthorized, unavailable
 
 from .models import User, Workspace, normalize_identifier
 from .throttle import allow_attempt
 from .turnstile import VerificationUnavailable, verify_signup
-
-AccountView = Callable[[HttpRequest], HttpResponse]
-
-
-def error(code: str, message: str, status: int) -> JsonResponse:
-    return JsonResponse({"code": code, "message": message}, status=status)
-
-
-def unavailable() -> JsonResponse:
-    return error("temporarily_unavailable", "Try again later.", 503)
-
-
-def unauthorized() -> JsonResponse:
-    return error("unauthenticated", "Sign-in required.", 401)
 
 
 def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
@@ -44,60 +27,19 @@ def csrf_failure(request: HttpRequest, reason: str = "") -> HttpResponse:
     return default_failure(request, reason=reason)
 
 
-def endpoint(method: str) -> Callable[[AccountView], AccountView]:
-    def decorate(view: AccountView) -> AccountView:
-        @never_cache
-        @wraps(view)
-        def wrapped(request: HttpRequest) -> HttpResponse:
-            if request.method != method:
-                response = error("method_not_allowed", "Method not allowed.", 405)
-                response["Allow"] = method
-                return response
-            try:
-                return view(request)
-            except (OperationalError, InterfaceError):
-                return unavailable()
-
-        return wrapped
-
-    return decorate
-
-
-@sensitive_variables("body", "data", "body_fields", "value")
+@sensitive_variables("body_fields", "value")
 def payload(request: HttpRequest, fields: set[str]) -> dict[str, str] | None:
-    if request.content_type != "application/json":
+    body_fields = json_object(request)
+    if body_fields is None or set(body_fields) != fields:
         return None
     try:
-        body = request.read(8193)
-        if len(body) > 8192:
-            return None
-        data = json.loads(body.decode("utf-8"))
-        if not isinstance(data, dict):
-            return None
-        body_fields = cast(dict[str, object], data)
-        if set(body_fields) != fields:
-            return None
         for value in body_fields.values():
             if not isinstance(value, str) or not value or len(value) > 2048:
                 return None
             value.encode("utf-8")
-    except (OSError, ValueError, RecursionError):
+    except UnicodeError:
         return None
     return cast(dict[str, str], body_fields)
-
-
-def client_ip(request: HttpRequest) -> str:
-    # Uvicorn sets this from the peer or its explicitly trusted proxy.
-    try:
-        return str(ip_address(request.META.get("REMOTE_ADDR", "")))
-    except ValueError:
-        return "unknown"
-
-
-def rate_error() -> JsonResponse:
-    response = error("rate_limited", "Too many attempts. Try again later.", 429)
-    response["Retry-After"] = "12"
-    return response
 
 
 def account_response(user: User, workspace: Workspace, status: int = 200) -> JsonResponse:
