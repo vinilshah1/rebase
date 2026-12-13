@@ -122,7 +122,7 @@ Subscribe/register the document for periodic catch-up before obtaining a baselin
 
 ### Presence
 
-Presence is ephemeral and separate from authoritative history. Use Valkey Pub/Sub, throttling/coalescing and expiry. Carry stable cursor anchors and the sender's confirmed document sequence. If the receiver is behind or an anchor is unknown (including a sender's optimistic uncommitted ID), drop the update or retain only the latest bounded update until resolvable; v1 prefers dropping. Never call `indexOf` on an unknown ID. Presence uses no document sequence numbers and does not become a durable operation. Refresh presence periodically while connected so a dropped final update is not permanent; TTL clears stale state.
+Presence is ephemeral and separate from authoritative history. Use Valkey Pub/Sub, throttling/coalescing and expiry. Carry stable cursor anchors and the sender's confirmed document sequence. If the receiver is behind or an anchor is unknown (including a sender's optimistic uncommitted ID), drop the update. Never call `indexOf` on an unknown ID. Presence allocates no document sequence numbers and stays outside durable history. Refresh presence periodically while connected so a dropped final update is not permanent; TTL clears stale state.
 
 ### Security boundary
 
@@ -159,7 +159,7 @@ Prefer a simple operation-count snapshot trigger initially. The [specification](
 | Gateway crash or slow connection | Reconnect, recover from last confirmed sequence or a consistent snapshot, then resume/retry pending edits |
 | Duplicate committed delivery | Suppress already-applied sequences without applying twice; never skip a missing sequence |
 
-The two fundamental recovery mechanisms are **retry submission using the original `opId`** and **catch up using the last confirmed document sequence**. Client pending edits must be retained during recoverable disconnects, within configured bounds. Design for the provisional lease-expiry + detection + room-load window, not just typical RTT; display unsynced/reconnecting state immediately and stop accepting new collaborative edits at the configured bound while preserving the local draft (offer local copy/export if recovery is not possible). No unbounded offline queue or promise of a fixed recovery time. Full resync must distinguish pending operations already included in the snapshot from genuinely uncommitted ones. Crash-proof/offline-first browser persistence is not a v1 guarantee.
+The two fundamental recovery mechanisms are **retry submission using the original `opId`** and **catch up using the last confirmed document sequence**. Client pending edits must be retained during recoverable disconnects, within configured bounds. Design for the provisional lease-expiry + detection + room-load window, not just typical RTT; display unsynced/reconnecting state immediately and stop accepting new collaborative edits at the configured bound while preserving the local draft (offer local copy/export if recovery is not possible). No unbounded offline queue or promise of a fixed recovery time. Full resync must distinguish pending operations already included in the snapshot from genuinely uncommitted ones. The client keeps pending edits in memory for the lifetime of the tab.
 
 ## 7. Backpressure and isolation
 
