@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="910" viewBox="0 0 1000 910" role="img" aria-labelledby="title desc" font-family="Inter, system-ui, Segoe UI, Arial, sans-serif">
-<title id="title">Rebase — Phase 1 collaboration architecture (review revision)</title>
+<title id="title">Rebase — collaboration architecture</title>
 <desc id="desc">Three browsers connect to three independently scalable WebSocket gateways. Blue bidirectional arrows show operation submissions and direct results via Valkey-backed Django Channels to two illustrative sequencer workers. Amber arrows show best-effort post-commit Pub/Sub hints from sequencers to gateways, plus ephemeral presence and permission invalidations. Green bidirectional links represent gateway queries and ordered reads from PostgreSQL; only committed operations are delivered to browsers. PostgreSQL stores operation history, durable submission receipts, snapshots, shard leases and membership. Gateway fanout is gateway logic, not a separate service. No transactional NOTIFY or Valkey Streams.</desc>
 <defs>
 <marker id="blue" markerWidth="13" markerHeight="13" refX="11" refY="6.5" orient="auto" markerUnits="userSpaceOnUse"><path d="M2 2 L11 6.5 L2 11" fill="none" stroke="#3b82f6" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
@@ -13,7 +13,7 @@
 </defs>
 <rect x="25" y="8" width="950" height="42" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.4"/>
 <text x="43" y="35" font-size="21" font-weight="650" fill="#f8fafc" text-anchor="start">Rebase · Collaboration architecture</text>
-<text x="955" y="34" font-size="13" font-weight="500" fill="#cbd5e1" text-anchor="end">Phase 1 · review revision</text>
+<text x="955" y="34" font-size="13" font-weight="500" fill="#cbd5e1" text-anchor="end">Collaboration data paths</text>
 <rect x="75" y="70" width="210" height="49" rx="9" fill="#334155" stroke="#94a3b8" stroke-width="1.4"/>
 <text x="180" y="100" font-size="18" font-weight="650" fill="#f8fafc" text-anchor="middle">Browser 1</text>
 <path d="M131 119 V151" fill="none" stroke="#3b82f6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
