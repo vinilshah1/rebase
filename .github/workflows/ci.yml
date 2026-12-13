@@ -22,3 +22,24 @@ jobs:
             (cd frontend && npm ci)
             ./scripts/check.sh
           '
+      - name: Scan locked dependencies
+        run: |
+          nix develop --no-write-lock-file --command bash -euc '
+            (cd backend && uv audit --locked)
+            (cd frontend && npm audit)
+          '
+      - name: Check production Django settings
+        env:
+          DJANGO_SETTINGS_MODULE: core.production
+          REBASE_SECRET_KEY: ci-only-9vk!a9#Wpq*C4wbHv_9aZA-5hvMYPgv9!9TGYk7^tfv
+          REBASE_PUBLIC_ORIGIN: https://rebase.example
+          REBASE_DB_NAME: rebase
+          REBASE_DB_USER: rebase
+          REBASE_DB_PASSWORD: unused-ci
+          REBASE_DB_HOST: localhost
+          REBASE_VALKEY_URL: rediss://localhost:6379/0
+        run: |
+          nix develop --no-write-lock-file --command bash -euc '
+            cd backend
+            uv run --locked python manage.py check --deploy --fail-level WARNING
+          '

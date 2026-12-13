@@ -16,6 +16,10 @@ Host the frontend on Cloudflare Pages and the backend on one AWS Lightsail VM in
 
 The current page at [getrebase.tech](https://getrebase.tech/) was built for startup credit applications. Leave it online until the redesigned production site replaces it. The latest prototypes are in Stitch.
 
+The production baseline targets Node.js 24 LTS and Django 5.2 LTS. Public registration will use rate limits and server-validated Cloudflare Turnstile. Deployment requires an audit of locked dependencies in CI, production Django deployment checks, private admin access and security headers on the served frontend. See the [roadmap](docs/ROADMAP.md) for implementation and acceptance.
+
+Owners will be able to permanently delete documents and their associated records. Backups created before deletion may retain that data until they expire. The MVP retains a 200,000 lifetime element-ID limit per document. Unsaved edits can recover after a temporary disconnection while the same tab stays open. Reloading or closing the tab can lose uncommitted edits. The editor will warn about unsaved changes and offer manual Markdown export.
+
 ## Stitch setup
 
 The existing [Codex project config](.codex/config.toml) connects to the Stitch MCP endpoint with the `X-Goog-Api-Key` header, populated from the external `STITCH_API_KEY` environment variable. The repo's direnv setup sources `~/.config/rebase/secrets.env` when present. Keep the key outside the repo and load it before starting Codex. Run `codex mcp list` to check registration without displaying the key.
@@ -24,9 +28,9 @@ The config allows six read-only tools. Open project `9606434182691173728` with `
 
 ## Run the PoC locally
 
-The Nix flake provides Python 3.13, uv, Node.js 22 and the repository's quality tools on x86_64-linux. Run `nix develop` from the repository root in each terminal. With direnv, review the repository's `.envrc`, copy `.env.example` to `.env` on a fresh checkout, and run `direnv allow`. The external Stitch credential is optional for running the PoC.
+The Nix flake provides Python 3.13, uv, Node.js 24 LTS and the repository's quality tools on x86_64-linux. Run `nix develop` from the repository root in each terminal. With direnv, review the repository's `.envrc`, copy `.env.example` to `.env` on a fresh checkout, and run `direnv allow`. The external Stitch credential is optional for running the PoC.
 
-For a conventional setup, use Python 3.13.x, uv and Node.js 22 with npm. Use the same startup commands below. The PoC stores rooms in process memory. Restarting the backend clears documents. PostgreSQL and Valkey are planned for production.
+For a conventional setup, use Python 3.13.x, uv and Node.js 24 LTS with npm. Use the same startup commands below. The PoC stores rooms in process memory. Restarting the backend clears documents. The production runtime uses the PostgreSQL and Valkey services below.
 
 In one terminal, start the ASGI server. Keep a single worker and leave automatic reload off.
 
@@ -47,6 +51,86 @@ npm run dev
 ```
 
 Open Vite's local URL in two tabs with the same `?room=demo` query. The frontend proxies WebSockets to port 8000. Both clients should see edits to that room.
+
+## Run the production runtime locally
+
+Task 1 uses PostgreSQL 18.7 and Valkey 8.1.13. The example uses Docker with disposable storage, dynamic loopback ports and credentials in a private directory outside the repository. Use Bash and OpenSSL. Run from the repository root and keep this shell open to retain the generated environment. [PostgreSQL release](https://www.postgresql.org/docs/release/18.7/) · [Valkey 8.1 release](https://valkey.io/download/8.1/)
+
+```sh
+umask 077
+REBASE_RUN=$(mktemp -d "${TMPDIR:-/tmp}/rebase-runtime.XXXXXX")
+REBASE_NAME=${REBASE_RUN##*/}
+export POSTGRES_USER=rebase POSTGRES_DB=rebase
+export POSTGRES_PASSWORD=$(openssl rand -hex 24)
+REBASE_VALKEY_PASSWORD=$(openssl rand -hex 24)
+
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj /CN=localhost \
+  -addext 'subjectAltName=DNS:localhost,IP:127.0.0.1' \
+  -keyout "$REBASE_RUN/valkey.key" -out "$REBASE_RUN/valkey.crt"
+
+cat > "$REBASE_RUN/valkey.conf" <<EOF_VALKEY
+port 0
+tls-port 6379
+tls-cert-file /run/rebase/valkey.crt
+tls-key-file /run/rebase/valkey.key
+tls-ca-cert-file /run/rebase/valkey.crt
+tls-auth-clients no
+user default off
+user rebase on >$REBASE_VALKEY_PASSWORD ~rebase:v2* +@all
+save ""
+appendonly no
+EOF_VALKEY
+
+docker run -d --name "$REBASE_NAME-pg" -p 127.0.0.1::5432 \
+  --tmpfs /var/lib/postgresql -e POSTGRES_USER -e POSTGRES_DB -e POSTGRES_PASSWORD \
+  postgres:18.7-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+docker run -d --name "$REBASE_NAME-valkey" --user "$(id -u):$(id -g)" \
+  -p 127.0.0.1::6379 -v "$REBASE_RUN:/run/rebase:ro" \
+  valkey/valkey:8.1.13-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f \
+  valkey-server /run/rebase/valkey.conf
+
+export REBASE_DB_NAME=rebase REBASE_DB_USER=rebase REBASE_DB_HOST=127.0.0.1
+export REBASE_DB_PASSWORD=$POSTGRES_PASSWORD
+export REBASE_DB_PORT=$(docker port "$REBASE_NAME-pg" 5432/tcp | cut -d: -f2)
+export REBASE_TEST_VALKEY_HOST=127.0.0.1
+export REBASE_TEST_VALKEY_PORT=$(docker port "$REBASE_NAME-valkey" 6379/tcp | cut -d: -f2)
+export REBASE_TEST_VALKEY_CA="$REBASE_RUN/valkey.crt"
+export REBASE_VALKEY_URL="rediss://rebase:$REBASE_VALKEY_PASSWORD@127.0.0.1:$REBASE_TEST_VALKEY_PORT/0?ssl_ca_certs=$REBASE_TEST_VALKEY_CA&ssl_check_hostname=True"
+export REBASE_SECRET_KEY=$(openssl rand -hex 48) REBASE_PUBLIC_ORIGIN=https://localhost
+export DJANGO_SETTINGS_MODULE=core.production
+```
+
+Check PostgreSQL readiness and run the production settings and service tests. The runtime tests use Valkey only through the isolated instance and take about 20 seconds.
+
+```sh
+docker exec "$REBASE_NAME-pg" pg_isready -U rebase -d rebase -h 127.0.0.1
+(
+  cd backend
+  uv sync --locked
+  uv run --locked python manage.py check --deploy --fail-level WARNING
+  REBASE_TEST_RUNTIME=1 uv run --locked pytest -q test_runtime.py
+)
+```
+
+Start each role as a separate process from `backend/` using the same environment. The API and gateway are startup entry points. The sequencer reports its process channel after PostgreSQL and Valkey probes succeed.
+
+```sh
+uv run --locked uvicorn core.api:application --host 127.0.0.1 --port 8010 --no-proxy-headers
+uv run --locked uvicorn core.gateway:application --host 127.0.0.1 --port 8011 --no-proxy-headers
+uv run --locked python manage.py runsequencer
+```
+
+For production HTTPS behind ingress, enable Uvicorn proxy headers with an explicit allowlist of ingress addresses and have ingress overwrite client-supplied forwarding headers. Keep admin private. Run the same deploy check with the actual production settings and environment before deployment.
+
+Stop the three role processes before teardown. To reset the disposable runtime, remove these containers and their local credential directory, then repeat startup.
+
+```sh
+docker rm -f "$REBASE_NAME-pg" "$REBASE_NAME-valkey"
+rm -- "$REBASE_RUN/valkey.conf" "$REBASE_RUN/valkey.key" "$REBASE_RUN/valkey.crt"
+rmdir -- "$REBASE_RUN"
+unset POSTGRES_PASSWORD REBASE_DB_PASSWORD REBASE_VALKEY_PASSWORD REBASE_VALKEY_URL REBASE_SECRET_KEY
+unset DJANGO_SETTINGS_MODULE
+```
 
 ## Quality checks
 

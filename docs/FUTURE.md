@@ -21,7 +21,7 @@ The accepted baseline is recorded in [Architecture](ARCHITECTURE.md). The histor
 | Shard-count expansion / dynamic resharding | Keep 64 stable logical shards for now. Increasing the count requires a controlled mapping migration; don't change the modulo during live scaling. |
 | Multi-region collaboration / consensus-backed sequencing | Single-region PostgreSQL authority and leases/fencing suffice for this project. Revisit only with an explicit multi-region availability or latency requirement. No custom Raft implementation. |
 | Adaptive/progressive backpressure | Start with bounded queues, retry/backoff, and slow-client disconnect/recovery. Add adaptive policies only when measurements justify their complexity. |
-| Offline-first editing with durable browser pending queue | Recoverable connection loss with bounded in-memory pending operations is in scope; IndexedDB-backed crash/reload recovery and prolonged offline editing are not. Revisit with an explicit offline product requirement. |
+| Offline-first editing and persistent pending-operation recovery | Temporary disconnects recover from the bounded in-memory queue while the same tab is open. Reload or tab closure can lose uncommitted edits. Keep unsaved-change warnings and manual Markdown export. IndexedDB, localStorage and persistent draft backups are outside the MVP. |
 
 ## 2. Deployment and operational enhancements
 
@@ -39,7 +39,7 @@ The accepted baseline is recorded in [Architecture](ARCHITECTURE.md). The histor
 
 These were captured during architecture review. Use the [production specification](SPEC.md) and [roadmap](ROADMAP.md) for the current baseline and its verification.
 
-- Operation/snapshot schemas, snapshot thresholds and history retention; deduplication lifetime and tombstone garbage collection must be designed together before any unsafe pruning. Do not assume snapshots make earlier operation IDs or anchors disposable.
+- History or tombstone pruning for existing documents remains deferred. The MVP retains the lifetime cap of 200,000 element IDs. Permanent deletion removes document-scoped records from the live database under the production specification. Backup copies expire on their retention schedule.
 - UTF-16-safe persistence and an explicit policy for malformed Unicode/surrogate-level edits. Preserve the PoC indexing semantics until a deliberate change is specified.
 - Editor reconciliation changes for undo/redo, selection preservation, IME and live Markdown. The PoC's whole-document replacement and disabled history are limitations, not the final product decision.
 - Authentication, authorization, workspace/document tree, reconnect/resync, payload/rate limits, transactional fencing, automatic membership-based rebalancing, commit-hint catch-up, durable submission ordinals, direct results and permission revalidation and observability are baseline work, not future enhancements.
