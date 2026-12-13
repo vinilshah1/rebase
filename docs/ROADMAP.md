@@ -23,7 +23,7 @@ Task 1 local verification used Node.js 24.24.0, npm 11.21.3, Python 3.13.16, Dja
 
 Task 2 local verification used a fresh PostgreSQL 18.7 database and Valkey 8.1.13 over TLS. All 19 account acceptance cases passed, including concurrent normalized duplicates and simultaneous reuse of a Turnstile token. Both runtime regression tests, the PoC quality gate and Django deploy checks for public and private settings passed. Siteverify responses were simulated. [Task 2 PR](https://github.com/vinilshah1/rebase/pull/7)
 
-Task 3 local verification used PostgreSQL 18.7 and Valkey 8.1.13 over TLS. The empty database migration seeded 64 shards and one planner row. All 14 workspace acceptance cases, 19 account cases and two runtime cases passed. Workspace tests covered database constraints, pagination, authorization, deletion rollback, move/delete and grant/delete races, and real postcommit invalidation. The repository gate passed all 64 shard vectors in both languages.
+Task 3 local verification used PostgreSQL 18.7 and Valkey 8.1.13 over TLS. The empty database migration seeded 64 shards and one planner row. All 14 workspace acceptance cases, 19 account cases and two runtime cases passed. Workspace tests covered database constraints, pagination, authorization, deletion rollback, move/delete and grant/delete races, and real postcommit invalidation. The repository gate passed all 64 shard vectors in both languages. [Task 3 PR](https://github.com/vinilshah1/rebase/pull/8)
 
 ## Durable editing
 
