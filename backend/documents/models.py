@@ -44,6 +44,7 @@ class Document(models.Model):
     title = models.CharField(max_length=200)
     shard = models.ForeignKey(ShardOwnership, on_delete=models.PROTECT)
     committed_seq = models.PositiveBigIntegerField(default=0)
+    quarantined_at = models.DateTimeField(null=True)
     access_version = models.PositiveBigIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

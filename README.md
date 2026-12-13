@@ -178,6 +178,17 @@ cd backend
 DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q documents/test_workspace.py
 ```
 
+## Durable editing schema and codecs
+
+Production migrations add editing clients, bunch ownership, the operation log and receipts, snapshots, and a document quarantine timestamp. Deleting a document removes these records and grants in the same transaction. Existing documents keep their operation history and tombstones.
+
+The [versioned wire contract](shared/protocol_v2.json) is shared by the Python and TypeScript codecs. The quality gate runs shared vectors and seeded replays. Use the disposable services to verify database constraints, byte storage and deletion rollback.
+
+```sh
+cd backend
+DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q editing/test_durable_schema.py
+```
+
 ## Quality checks
 
 After installing the locked dependencies, run `./scripts/check.sh` from the repository root in the Nix shell. A conventional environment also needs `ruff` and `basedpyright` on PATH. It runs Ruff, basedpyright, pytest, Vitest and the frontend production build, which checks TypeScript with `tsc -b` before bundling with Vite.
