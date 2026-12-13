@@ -25,7 +25,7 @@ Task 2 local verification used a fresh PostgreSQL 18.7 database and Valkey 8.1.1
 
 Task 3 local verification used PostgreSQL 18.7 and Valkey 8.1.13 over TLS. The empty database migration seeded 64 shards and one planner row. All 14 workspace acceptance cases, 19 account cases and two runtime cases passed. Workspace tests covered database constraints, pagination, authorization, deletion rollback, move/delete and grant/delete races, and real postcommit invalidation. The repository gate passed all 64 shard vectors in both languages. [Task 3 PR](https://github.com/vinilshah1/rebase/pull/8)
 
-Task 4 verification used PostgreSQL 18.7 and Valkey 8.1.13 over TLS. Both a clean migration and an upgrade with a populated Task 3 document and grant passed. The 37 integration tests covered scoped keys, receipt uniqueness, immutable rows, complete document cleanup, rollback and unrelated-document retention. The repository gate passed 206 Python and 97 frontend tests, including shared strict v2 vectors, seeded replay and LF editor input. Both production deployment checks passed.
+Task 4 verification used PostgreSQL 18.7 and Valkey 8.1.13 over TLS. Both a clean migration and an upgrade with a populated Task 3 document and grant passed. The 37 integration tests covered scoped keys, receipt uniqueness, immutable rows, complete document cleanup, rollback and unrelated-document retention. The repository gate passed 206 Python and 97 frontend tests, including shared strict v2 vectors, seeded replay and LF editor input. Both production deployment checks passed. [Task 4 PR](https://github.com/vinilshah1/rebase/pull/9)
 
 ## Durable editing
 
