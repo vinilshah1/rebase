@@ -1,20 +1,26 @@
 # Rebase
 
-Rebase is a writing-first, real-time collaborative Markdown workspace for prompts, system instructions, agent skills and research context. This checkout runs the collaborative editing proof of concept. Phase 5 prepares the repository for production development.
+Rebase is a writing-first, real-time collaborative Markdown workspace for prompts, system instructions, agent skills and research context. This checkout runs the collaborative editing proof of concept. The production implementation is tracked in the roadmap.
 
-## Which document governs a decision?
+## Docs
 
-Phase numbers record when each document was produced. Its authority continues across later phases according to its scope.
+- [Roadmap](docs/ROADMAP.md) lists the 21 implementation tasks and the demo launch gate.
+- [Production specification](docs/SPEC.md) governs production behavior.
+- [Architecture](docs/ARCHITECTURE.md) and its [diagram](docs/ARCHITECTURE.svg) govern the system design. [Future work](docs/FUTURE.md) records deferrals.
+- [Brand](docs/BRAND.md) governs design. Stitch is for prototyping.
+- [PoC archive](docs/POC.md) preserves the original algorithm and test reference, including its historical planning labels.
 
-1. The [Phase 2 production specification](docs/architecture/PHASE_2_PRODUCTION_SPEC.md) governs production technical behaviour.
-2. The [Phase 1 archive](docs/architecture/phase-1/README.md) records the distributed systems architecture, its rationale, review and handover.
-3. The permanent [Phase 0 PoC specification](PHASE_0_POC_SPEC.md) and the PoC implementation record the foundational editing behaviour validated so far.
-4. [BRAND.md](docs/design/BRAND.md) governs visual identity and interaction design.
-5. The [approved Stitch screens](docs/design/STITCH.md) govern the composition of the application views they cover.
-6. Generated Stitch HTML provides implementation reference material. The handover identifies its source and limitations.
-7. Accepted implementation decisions can supplement these documents. Record conflicts and obtain an owner decision before implementing anything that would override a specification.
+## Deployment
 
-See the [bootstrap record](docs/development/BOOTSTRAP.md) for migration details, open decisions and how to resume Phase 5.
+Host the frontend on Cloudflare Pages and the backend on one AWS Lightsail VM in Sydney running K3s. Keep the API, gateway, sequencer, PostgreSQL, and Valkey on Lightsail. Route the API and WebSocket through the frontend origin as specified in [the deployment contract](docs/SPEC.md#14-deployment). Run the stack locally during development.
+
+The current page at [getrebase.tech](https://getrebase.tech/) was built for startup credit applications. Leave it online until the redesigned production site replaces it. The latest prototypes are in Stitch.
+
+## Stitch setup
+
+The existing [Codex project config](.codex/config.toml) connects to the Stitch MCP endpoint with the `X-Goog-Api-Key` header, populated from the external `STITCH_API_KEY` environment variable. The repo's direnv setup sources `~/.config/rebase/secrets.env` when present. Keep the key outside the repo and load it before starting Codex. Run `codex mcp list` to check registration without displaying the key.
+
+The config allows six read-only tools. Open project `9606434182691173728` with `get_project`, then use `list_screens` and `get_screen` to inspect the latest prototypes. Use `download_file` for a returned resource name and treat generated markup as reference text. Follow [Brand](docs/BRAND.md) wherever prototypes disagree.
 
 ## Run the PoC locally
 
@@ -53,9 +59,6 @@ After installing the locked dependencies, run `./scripts/check.sh` from the repo
 | `backend/` | Django Channels ASGI application and synchronization tests |
 | `frontend/` | React, TypeScript, CodeMirror and Vite client |
 | `shared/fixtures/` | Editing vectors shared across languages |
-| `PHASE_0_POC_SPEC.md` | Permanent historical PoC specification |
-| `docs/architecture/` | Production specification and historical archives |
-| `docs/design/` | Brand rules, approved Stitch views and design handover |
-| `docs/development/` | Bootstrap progress and session recovery |
+| `docs/` | Production specification, architecture, brand, roadmap, and PoC archive |
 | `scripts/check.sh` | Repository quality gate |
 | `flake.nix`, `flake.lock`, `.envrc`, `.env.example` | Development environment and local setup |
