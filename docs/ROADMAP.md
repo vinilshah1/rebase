@@ -21,7 +21,7 @@ Use a feature branch from current `dev`. Run `./scripts/check.sh` and the task c
 
 Task 1 local verification used Node.js 24.24.0, npm 11.21.3, Python 3.13.16, Django 5.2.20, Channels 4.3.2, channels_redis 4.3.0, psycopg 3.3.10, PostgreSQL 18.7 and Valkey 8.1.13. Clean locked installs, the PoC quality gate, the production deploy check, role startup and both real-service tests passed. The Python and npm audits reported no known vulnerabilities. [Task 1 PR](https://github.com/vinilshah1/rebase/pull/6)
 
-Task 2 local verification used a fresh PostgreSQL 18.7 database and Valkey 8.1.13 over TLS. All 19 account acceptance cases passed, including concurrent normalized duplicates and simultaneous reuse of a Turnstile token. Both runtime regression tests, the PoC quality gate and Django deploy checks for public and private settings passed. Siteverify responses were simulated.
+Task 2 local verification used a fresh PostgreSQL 18.7 database and Valkey 8.1.13 over TLS. All 19 account acceptance cases passed, including concurrent normalized duplicates and simultaneous reuse of a Turnstile token. Both runtime regression tests, the PoC quality gate and Django deploy checks for public and private settings passed. Siteverify responses were simulated. [Task 2 PR](https://github.com/vinilshah1/rebase/pull/7)
 
 ## Durable editing
 
