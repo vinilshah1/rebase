@@ -6,7 +6,9 @@ description = "Rebase backend"
 requires-python = ">=3.13,<3.14"
 dependencies = [
     "channels>=4.3,<5",
+    "channels-redis>=4.3,<5",
     "django>=5.2,<6",
+    "psycopg[binary]>=3.2,<4",
     "uvicorn[standard]>=0.34,<1",
 ]
 

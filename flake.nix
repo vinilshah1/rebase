@@ -10,6 +10,27 @@
     let
       system = "x86_64-linux";
       pkgs = import nixpkgs { inherit system; };
+      # Use the upstream security release until the pinned nixpkgs catches up.
+      node24 = pkgs.stdenv.mkDerivation rec {
+        pname = "nodejs";
+        version = "24.24.0";
+        src = pkgs.fetchurl {
+          url = "https://nodejs.org/dist/v${version}/node-v${version}-linux-x64.tar.xz";
+          sha256 = "e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17";
+        };
+        nativeBuildInputs = [ pkgs.patchelf ];
+        dontStrip = true;
+        dontPatchELF = true;
+        installPhase = ''
+          mkdir -p "$out"
+          cp -r bin include lib share "$out"/
+          # Preserve the upstream ELF segment order.
+          patchelf --no-sort \
+            --set-interpreter "${pkgs.stdenv.cc.bintools.dynamicLinker}" \
+            --set-rpath "${pkgs.lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib pkgs.stdenv.cc.cc.libgcc ]}" \
+            "$out/bin/node"
+        '';
+      };
     in
     {
       devShells.${system}.default = pkgs.mkShell {
@@ -17,10 +38,11 @@
           python313
           uv
           ruff
-	  codex
+          codex
           opencode
           basedpyright
-          nodejs_22
+          openssl
+          node24
         ];
 
         shellHook = ''

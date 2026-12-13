@@ -1,3 +1,5 @@
+> **Historical reference.** The production [specification](SPEC.md) and [roadmap](ROADMAP.md) govern Node.js 24 LTS, security, permanent deletion and the bounded same-tab reconnect contract. The PoC below preserves the original synchronization algorithm and test baseline.
+
 # Role & Objective
 
 You are a Staff Distributed Systems and Full-Stack Engineer. We are building **Phase 1 (the Synchronization Engine Proof of Concept)** of a real-time collaborative Markdown note-taking app.

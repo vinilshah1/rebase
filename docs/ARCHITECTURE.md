@@ -14,7 +14,7 @@ The [PoC archive](POC.md) preserves the algorithmic baseline. The [production sp
 
 ## 2. System structure
 
-Use a modular Django monolith with independently runnable process roles, not separate microservice codebases. The frontend remains TypeScript, React, Vite, CodeMirror 6 and `articulated`; the backend remains Python, Django, ASGI and Django Channels. Preserve the cross-language `IdList` implementation and its tests.
+Use a modular Django monolith with independently runnable process roles, not separate microservice codebases. The frontend remains TypeScript, React, Vite, CodeMirror 6 and `articulated`; the backend remains Python, Django 5.2 LTS, ASGI and Django Channels. Use Node.js 24 LTS for frontend tooling. Preserve the cross-language `IdList` implementation and its tests.
 
 | Component | Responsibility |
 | --- | --- |
@@ -84,7 +84,7 @@ Automatic crash failover and automatic membership-based rebalancing are both in 
 
 **Durable ingress guard:** scope the dedup key to `(document_id, authenticated_editing_client_id, opId)`; bind the client identity to its user and verify identical original operation content and ordinal on retries. Store unique `(document_id, editing_client_id, submissionSeq)` and last accepted ordinal (or derive equivalently from the durable log). Start at 1. Check authorization and fencing first; then exact deduplication before semantic ID checks. An exact retry returns its original committed `seq`. Reuse of an ID or ordinal with different content is a conflict. Only the next ordinal can be newly committed; a higher ordinal returns a retryable gap with the expected ordinal and makes no mutation. An older ordinal without a matching durable receipt is not accepted as new. Unknown anchors after the predecessor guard passes are invalid unless the server detects an inconsistent room, in which case reload/recover rather than blame the client. Do not consume an ordinal on a rejection. Terminal rejection freezes the dependent suffix; preserve the local draft and resynchronize or explicitly abandon that editing session. Never skip a rejected predecessor. This guard also protects against overlapping old/new sockets, late retries and incorrect clients.
 
-Keep process-addressed routing rather than introducing shard-addressed queues: a stale shard consumer could still consume and lose work, so removing the routing cache would not remove retry/fencing requirements. The [specification](SPEC.md) defines the envelope, authentication binding, and error and retry behavior. The durable receipt/ordinal history is retained in the baseline; do not prune it without a protocol that preserves retry safety.
+Keep process-addressed routing rather than introducing shard-addressed queues: a stale shard consumer could still consume and lose work, so removing the routing cache would not remove retry/fencing requirements. The [specification](SPEC.md) defines the envelope, authentication binding, and error and retry behavior. Retain durable receipt and ordinal history for existing documents.
 
 ### Direct submission results: sequencer → gateway → originating browser
 
@@ -147,6 +147,8 @@ A snapshot is a consistent canonical checkpoint at sequence N, not just Markdown
 
 Prefer a simple operation-count snapshot trigger initially. The [specification](SPEC.md) defines snapshot thresholds, serialization, retention and consistency. Storage must round-trip the existing UTF-16 representation, including lone surrogate units and NUL. Baseline: raw UTF-16LE `bytea` for snapshot text and inserted content (Python `surrogatepass`); use ASCII-safe validated ID metadata and JSON only for compatible fields, or encode binary payloads as base64 where needed. Ordinary PostgreSQL `text` / `jsonb` cannot represent all such values. Verify the schema and cross-language codec in the [specification](SPEC.md), including handling of lone surrogates. Preserve code units, not normalized text. Snapshots alone do not authorize pruning history, dropping deduplication records or garbage-collecting tombstones.
 
+The owner can permanently delete a document under the workspace and document locks. The transaction removes the document, operations and receipts, snapshots, editing clients, bunch ownership and grants. Every guarded writer and recovery path requires an existing document. After commit, reuse access invalidation hints and primary-DB revalidation to evict cached rooms, stop delivery and close affected sockets. Backups made before deletion may contain the data until expiration. Existing documents retain all tombstones and operation history within the 200,000 lifetime element-ID cap.
+
 ### Two recovery primitives
 
 | Failure | Recovery behavior |
@@ -159,7 +161,7 @@ Prefer a simple operation-count snapshot trigger initially. The [specification](
 | Gateway crash or slow connection | Reconnect, recover from last confirmed sequence or a consistent snapshot, then resume/retry pending edits |
 | Duplicate committed delivery | Suppress already-applied sequences without applying twice; never skip a missing sequence |
 
-The two fundamental recovery mechanisms are **retry submission using the original `opId`** and **catch up using the last confirmed document sequence**. Client pending edits must be retained during recoverable disconnects, within configured bounds. Design for the provisional lease-expiry + detection + room-load window, not just typical RTT; display unsynced/reconnecting state immediately and stop accepting new collaborative edits at the configured bound while preserving the local draft (offer local copy/export if recovery is not possible). No unbounded offline queue or promise of a fixed recovery time. Full resync must distinguish pending operations already included in the snapshot from genuinely uncommitted ones. The client keeps pending edits in memory for the lifetime of the tab.
+The two fundamental recovery mechanisms are **retry submission using the original `opId`** and **catch up using the last confirmed document sequence**. Client pending edits must be retained during recoverable disconnects, within configured bounds. Design for the provisional lease-expiry + detection + room-load window, not just typical RTT; display unsynced/reconnecting state immediately and stop accepting new collaborative edits at the configured bound while preserving the local draft (offer local copy/export if recovery is not possible). No unbounded offline queue or promise of a fixed recovery time. Full resync must distinguish pending operations already included in the snapshot from genuinely uncommitted ones. The client keeps the bounded pending queue in memory for the lifetime of the tab. Reload or tab closure can lose uncommitted edits. Preserve unsaved-change warnings and manual Markdown export. Persistent drafts and offline-first editing remain deferred.
 
 ## 7. Backpressure and isolation
 
