@@ -1,0 +1,62 @@
+{
+  "version": 2,
+  "snapshotFormat": 1,
+  "bounds": {
+    "safeInteger": 9007199254740991,
+    "documentUnits": 100000,
+    "knownIds": 200000,
+    "operationUnits": 1024,
+    "frameBytes": 131072,
+    "snapshotBytes": 33554432,
+    "jsonDepth": 32,
+    "pendingOperations": 512,
+    "pendingBytes": 2097152,
+    "pendingUnits": 20000,
+    "outgoingFrames": 128,
+    "outgoingBytes": 2097152
+  },
+  "records": {
+    "element": {"bunchId": "uuid", "counter": "natural"},
+    "savedRun": {"bunchId": "uuid", "startCounter": "natural", "count": "natural", "isDeleted": "boolean"},
+    "insert": {"kind": "insertKind", "beforeId": "element|null", "newId": "element", "count": "operationCount", "contentB64": "operationText"},
+    "delete": {"kind": "deleteKind", "targetIds": "targets"},
+    "head": {"opId": "uuid", "submissionSeq": "positive", "op": "operation"},
+    "receipt": {"opId": "uuid", "submissionSeq": "positive"},
+    "headReceipt": {"opId": "uuid", "submissionSeq": "positive", "seq": "positive"},
+    "result": {"opId": "uuid", "submissionSeq": "positive", "status": "status", "seq?": "positive", "expectedSubmissionSeq?": "positive", "retryAfterMs?": "positive", "errorCode?": "code"},
+    "presence": {"confirmedSeq": "natural", "anchor": "element|null", "head": "element|null"},
+    "presenceBroadcast": {"confirmedSeq": "natural", "anchor": "element|null", "head": "element|null", "presenceId": "uuid", "displayName": "displayName", "color": "color", "expiresAt": "positive", "revision": "positive"}
+  },
+  "clientFrames": {
+    "hello": {"clientId?": "uuid", "resumeSecret?": "credential", "lastSeq?": "natural", "hasConfirmedState": "boolean", "head?": "head"},
+    "submit": "head",
+    "sync_ready": {"syncId": "uuid", "lastSeq": "natural"},
+    "resync_request": {"lastSeq": "natural", "hasConfirmedState": "boolean", "head?": "head"},
+    "presence": "presence",
+    "ping": {"nonce": "nonce"},
+    "pong": {"nonce": "nonce"}
+  },
+  "serverFrames": {
+    "session": {"clientId": "uuid|null", "resumeSecret?": "credential", "canEdit": "boolean", "connectionId": "uuid"},
+    "sync_begin": {"syncId": "uuid", "mode": "syncMode", "baseSeq": "natural", "highWater": "natural", "nextExpectedSubmissionSeq": "positive|null", "headReceipt": "headReceipt|null", "canEdit": "boolean", "formatVersion": "snapshotFormat"},
+    "snapshot_chunk": {"syncId": "uuid", "chunkIndex": "natural", "textB64?": "snapshotText", "idListRuns?": "savedRuns"},
+    "snapshot_end": {"syncId": "uuid", "chunkCount": "natural", "textUnits": "documentCount", "runCount": "natural"},
+    "committed": {"seq": "positive", "op": "operation", "ownReceipt?": "receipt"},
+    "sync_end": {"syncId": "uuid", "highWater": "natural"},
+    "submission_result": "result",
+    "presence": "presenceBroadcast",
+    "ping": {"nonce": "nonce"},
+    "pong": {"nonce": "nonce"},
+    "access_changed": {"canEdit?": "boolean", "revoked?": "true"},
+    "error": {"code": "code"}
+  },
+  "internalFrames": {
+    "rebase.submit": {"version": "protocolVersion", "requestId": "uuid", "replyChannel": "replyChannel", "connectionId": "uuid", "documentId": "uuid", "userId": "uuid", "clientId": "uuid", "credentialHash": "sha256", "routeEpoch": "positive", "opId": "uuid", "submissionSeq": "positive", "op": "operation"},
+    "rebase.result": {"version": "protocolVersion", "requestId": "uuid", "connectionId": "uuid", "documentId": "uuid", "clientId": "uuid", "opId": "uuid", "submissionSeq": "positive", "status": "status", "seq?": "positive", "expectedSubmissionSeq?": "positive", "retryAfterMs?": "positive", "errorCode?": "code"}
+  },
+  "statuses": [
+    "committed", "duplicate", "submission_gap", "invalid_operation", "identity_conflict",
+    "client_closed", "permission_denied", "document_quarantined", "not_owner",
+    "overloaded", "temporarily_unavailable"
+  ]
+}

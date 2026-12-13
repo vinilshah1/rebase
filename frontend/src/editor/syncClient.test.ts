@@ -174,3 +174,11 @@ it('generates collaboration IDs without randomUUID', async () => {
   ids.forEach(id => expect(id).toMatch(/^[0-9a-f]{32}$/))
   expect(new Set(ids).size).toBe(3)
 })
+
+it('assigns editor IDs after converting CRLF and CR to LF', async () => {
+  await init()
+  client.view.dispatch({ changes: { from: 3, insert: 'x\r\ny\rz' } })
+  await vi.runAllTimersAsync()
+  expect(client.view.state.doc.toString()).toBe('abcx\ny\nz')
+  expect(socket.sent[0]).toMatchObject({ type: 'insert', count: 5, content: 'x\ny\nz' })
+})
