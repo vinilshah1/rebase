@@ -234,6 +234,17 @@ uv run --locked python manage.py validate_editing_repair --settings=core.product
 
 The v2 client stages full checkpoints and delta tails before sending `sync_ready`. It keeps one submitted edit in flight and retains the draft in memory while the same tab reconnects. Explicit close waits for the server's confirmation before starting a fresh session. The client exposes the draft for manual export and warns before leaving with pending edits.
 
+## Authenticated WebSocket ingress
+
+The production gateway serves `/ws/v2/documents/{documentId}/` with the `rebase.v2` subprotocol. It checks the Django session cookie, the configured origin and current document access. Start the gateway and sequencer against the same private PostgreSQL and TLS Valkey services. The gateway forwards only the verified editing identity and matches replies to the connection and unresolved submission.
+
+Run the ingress tests with the disposable production services. They exercise two independently addressed gateways, a sequencer, session revocation, stale routes and missing replies.
+
+```sh
+cd backend
+DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q gateway/test_ingress.py
+```
+
 ## Quality checks
 
 After installing the locked dependencies, run `./scripts/check.sh` from the repository root in the Nix shell. A conventional environment also needs `ruff` and `basedpyright` on PATH. It runs Ruff, basedpyright, pytest, Vitest and the frontend production build, which checks TypeScript with `tsc -b` before bundling with Vite.

@@ -84,3 +84,15 @@ def acquire_shard(worker_id: UUID, shard: int) -> int | None:
             unowned_since=None,
         )
     return epoch
+
+
+def renew_shard(worker_id: UUID, shard: int, epoch: int) -> bool:
+    """Renew a still-valid lease using the same row lock as acquisition."""
+    with transaction.atomic(durable=True):
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL lock_timeout = '200ms'")
+        lease, now = lock_lease(shard, for_edit=False)
+        if lease.owner_id != worker_id or lease.epoch != epoch or not lease.active_at(now):
+            return False
+        ShardOwnership.objects.filter(pk=shard).update(lease_expires_at=now + LEASE_DURATION)
+    return True

@@ -54,6 +54,9 @@ class OperationKind(models.TextChoices):
 
 
 class DocumentOperation(models.Model):
+    if TYPE_CHECKING:
+        editing_client_id: UUID
+
     # This row is also the durable receipt for the operation.
     pk = models.CompositePrimaryKey("document_id", "seq")
     document = models.ForeignKey(Document, on_delete=models.CASCADE)
