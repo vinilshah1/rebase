@@ -13,6 +13,7 @@ export interface DeleteOp extends OpBase {
   readonly targetIds: readonly ElementId[]
 }
 export type ClientOp = InsertOp | DeleteOp
+export type TextOperation = ClientOp | Omit<InsertOp, keyof OpBase> | Omit<DeleteOp, keyof OpBase>
 export type ServerOp = ClientOp & { readonly seq: number }
 export interface DocumentState { readonly idList: IdList; readonly text: string }
 export interface ReconcileState {
@@ -38,7 +39,7 @@ export function initialize(state: ReconcileState, snapshot: InitSnapshot): Recon
 }
 
 /** Shared immutable application path; text positions count UTF-16 code units. */
-export function applyOp(idList: IdList, text: string, op: ClientOp): DocumentState {
+export function applyOp(idList: IdList, text: string, op: TextOperation): DocumentState {
   if (op.type === 'insert') {
     if (op.count !== op.content.length || op.count < 1) throw new Error('Invalid insert count')
     const index = op.beforeId === null ? 0 : idList.indexOf(op.beforeId, 'left') + 1
