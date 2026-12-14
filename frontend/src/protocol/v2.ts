@@ -5,6 +5,7 @@ export const protocolVersion = contract.version
 export const snapshotFormat = contract.snapshotFormat
 
 export class ProtocolError extends Error {}
+export class PresenceProtocolError extends ProtocolError {}
 
 export interface WireId {
   bunchId: string
@@ -400,7 +401,15 @@ export function decodeFrame(raw: string, direction: Direction): ClientFrame | Se
     throw new ProtocolError('Invalid JSON frame')
   }
   checkJsonTokens(raw)
-  checkFrame(value, direction)
+  try {
+    checkFrame(value, direction)
+  } catch (error) {
+    if (direction === 'server' && error instanceof ProtocolError && typeof value === 'object'
+        && value !== null && 'type' in value && value.type === 'presence') {
+      throw new PresenceProtocolError(error.message)
+    }
+    throw error
+  }
   return value as ClientFrame | ServerFrame | InternalFrame
 }
 

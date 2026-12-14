@@ -1,6 +1,7 @@
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import replace
+from threading import Event
 from typing import Protocol, cast
 from unittest.mock import patch
 from uuid import uuid4
@@ -12,17 +13,26 @@ from django.apps import apps
 from django.conf import settings
 from django.contrib.sessions.models import Session
 from django.test import Client
+from django.utils import timezone
+from redis.asyncio import Redis
+from redis.asyncio.client import PubSub
+from redis.exceptions import ConnectionError as ValkeyDisconnected
 
 if not apps.is_installed("editing"):
     pytest.skip("Requires production PostgreSQL and Valkey", allow_module_level=True)
 
 from core.gateway import build_gateway  # noqa: E402
+from documents.access import ACCESS_PREFIX  # noqa: E402
 from documents.models import Document  # noqa: E402
+from documents.test_workspace import browser, request  # noqa: E402
 from editing import test_identity  # noqa: E402
 from editing.models import DocumentOperation, DocumentSnapshot, EditingClient  # noqa: E402
 from editing.test_identity import Scenario  # noqa: E402
 from gateway import consumer, transport  # noqa: E402
+from gateway.authorization import Access, bootstrap, recheck  # noqa: E402
+from gateway.presence import PRESENCE_PREFIX, wall_ms  # noqa: E402
 from gateway.transport import GatewayRuntime  # noqa: E402
+from gateway.writer import SocketWriter  # noqa: E402
 from sequencing.ingress import SequencerIngress  # noqa: E402
 from sequencing.models import ShardOwnership  # noqa: E402
 from sequencing.test_guarded_commit import on_database_thread  # noqa: E402
@@ -42,6 +52,10 @@ class Peer(Protocol):
     async def receive_nothing(self, timeout: float = 0.1, interval: float = 0.01) -> bool: ...
     async def receive_output(self, timeout: float = 1) -> dict[str, object]: ...
     async def disconnect(self, code: int = 1000, timeout: float = 1) -> None: ...
+
+
+async def database[T, **P](function: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    return await asyncio.to_thread(on_database_thread, lambda: function(*args, **kwargs))
 
 
 def session_cookie(user: object) -> str:
@@ -205,23 +219,323 @@ async def test_submit_requires_sync_ready_and_strict_text(
         await runtime.close()
 
 
-async def test_revoked_session_cannot_submit_from_an_open_socket(
-    scenario: Scenario, layer: SequencerTransport
+@pytest.mark.parametrize("reason", ["logout", "expiry"])
+async def test_revoked_session_closes_an_open_socket(
+    scenario: Scenario, layer: SequencerTransport, reason: str
 ) -> None:
-    cookie = await asyncio.to_thread(on_database_thread, lambda: session_cookie(scenario.editor))
+    client = await database(browser, scenario.editor)
+    cookie = client.cookies[settings.SESSION_COOKIE_NAME].value
     runtime = GatewayRuntime(layer)
     socket = peer(runtime, scenario, cookie)
     try:
         await hello(socket)
-        await asyncio.to_thread(
-            on_database_thread, lambda: Session.objects.filter(pk=cookie).delete()
-        )
-        await send(socket, edit_frame(scenario))
-        assert await receive(socket) == {"type": "error", "code": "permission_denied"}
+        if reason == "logout":
+            response = await database(request, client, "POST", "auth/logout")
+            assert response.status_code == 204
+            await send(socket, edit_frame(scenario))
+        else:
+            await asyncio.to_thread(
+                on_database_thread,
+                lambda: Session.objects.filter(pk=cookie).update(expire_date=timezone.now()),
+            )
+        assert await receive(socket) == {"type": "access_changed", "revoked": True}
+        assert (await socket.receive_output())["code"] == 4403
         assert await asyncio.to_thread(on_database_thread, DocumentOperation.objects.count) == 0
     finally:
         await socket.disconnect()
         await runtime.close()
+
+
+async def wait_for_subscription(channel: str, count: int) -> None:
+    async with Redis.from_url(settings.VALKEY_URL) as client:  # pyright: ignore[reportUnknownMemberType]
+        async with asyncio.timeout(3):
+            while True:
+                subscribers = cast(
+                    list[tuple[bytes, int]], await client.pubsub_numsub(channel)  # pyright: ignore[reportUnknownMemberType]
+                )
+                if subscribers[0][1] == count:
+                    return
+                await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("change", ["downgrade", "close_identity", "revoke", "revoke_without_hint"])
+async def test_access_hint_revalidates_idle_sockets_and_rejoin(
+    scenario: Scenario, layer: SequencerTransport, change: str
+) -> None:
+    document = scenario.document
+    cookie = await database(session_cookie, scenario.editor)
+    owner = await database(lambda: browser(document.workspace.owner))
+    route = f"documents/{document.pk}/permissions/{scenario.editor.pk}"
+    resume: dict[str, object] = {
+        "type": "hello", "hasConfirmedState": False,
+        "clientId": str(scenario.identity.client_id), "resumeSecret": scenario.credential,
+    }
+    runtime = GatewayRuntime(layer)
+    socket = peer(runtime, scenario, cookie)
+    rejoining = peer(runtime, scenario, cookie)
+    revoked = change.startswith("revoke")
+    try:
+        await hello(socket, resume)
+        await wait_for_subscription(f"{ACCESS_PREFIX}{document.pk}", 1)
+        access_path = (
+            patch("documents.access._publish_access_hint") if change == "revoke_without_hint"
+            else patch.object(consumer, "ACCESS_INTERVAL", 60)
+        )
+        with access_path:
+            if change == "downgrade":
+                response = await database(request, owner, "PUT", route, {"role": "viewer"})
+                assert response.status_code == 200
+            elif change == "close_identity":
+                assert await asyncio.to_thread(on_database_thread, scenario.close_using_http) == 204
+            else:
+                response = await database(request, owner, "DELETE", route)
+                assert response.status_code == 204
+
+            expected = {"revoked": True} if revoked else {"canEdit": False}
+            assert await receive(socket) == {"type": "access_changed", **expected}
+            assert (await socket.receive_output())["code"] == (4403 if revoked else 4409)
+        if revoked:
+            assert await rejoining.connect() == (False, 4403)
+        else:
+            session = await hello(rejoining, resume)
+            assert session["canEdit"] is False and session["clientId"] == resume["clientId"]
+            assert await rejoining.receive_nothing()
+    finally:
+        await socket.disconnect()
+        await rejoining.disconnect()
+        await runtime.close()
+
+
+async def test_identity_close_observed_while_baseline_was_loading(
+    scenario: Scenario, layer: SequencerTransport,
+) -> None:
+    cookie = await database(session_cookie, scenario.editor)
+    runtime = GatewayRuntime(layer)
+    socket = peer(runtime, scenario, cookie)
+    ready = asyncio.Event()
+    release = asyncio.Event()
+    observed = asyncio.Event()
+    db = runtime.database
+
+    async def hold_baseline[T](function: Callable[..., T], *args: object) -> T:
+        result = await db(function, *args)
+        if function is bootstrap:
+            ready.set()
+            await release.wait()
+        if function is recheck and isinstance(result, Access):
+            if result.document.access_version > scenario.document.access_version:
+                observed.set()
+        return result
+
+    try:
+        with patch.object(runtime, "database", hold_baseline):
+            assert await socket.connect() == (True, "rebase.v2")
+            await wait_for_subscription(f"{ACCESS_PREFIX}{scenario.document.pk}", 1)
+            await send(socket, {
+                "type": "hello", "hasConfirmedState": False,
+                "clientId": str(scenario.identity.client_id), "resumeSecret": scenario.credential,
+            })
+            await asyncio.wait_for(ready.wait(), 1)
+            assert await database(scenario.close_using_http) == 204
+            await asyncio.wait_for(observed.wait(), 1)
+            release.set()
+            assert await receive(socket) == {"type": "access_changed", "canEdit": False}
+            assert (await socket.receive_output())["code"] == 4409
+    finally:
+        release.set()
+        await socket.disconnect()
+        await runtime.close()
+
+
+async def test_delete_during_sync_and_live_with_lost_hint(
+    scenario: Scenario, layer: SequencerTransport
+) -> None:
+    document = scenario.document
+    cookie = await database(session_cookie, scenario.viewer)
+    owner = await database(lambda: browser(document.workspace.owner))
+    runtime = GatewayRuntime(layer)
+    viewer = peer(runtime, scenario, cookie)
+    syncing = peer(runtime, scenario, cookie)
+    rejoining = peer(runtime, scenario, cookie)
+    snapshot_entered = asyncio.Event()
+    live_entered = asyncio.Event()
+    queued = asyncio.Event()
+    release = asyncio.Event()
+    purged = asyncio.Event()
+    held: set[SocketWriter] = set()
+    stopped: set[SocketWriter] = set()
+    hold_initial_sync = False
+    write_raw = consumer.DocumentSocket._write_raw  # pyright: ignore[reportPrivateUsage]
+    offer = SocketWriter.offer
+    terminate = SocketWriter.terminate
+    service = await database(scenario.service)
+
+    async def hold_write(socket: consumer.DocumentSocket, text: str) -> None:
+        kind = decode_frame(text, "server")["type"]
+        if kind == "committed" or (kind == "snapshot_end" and hold_initial_sync):
+            writer = socket._writer  # pyright: ignore[reportPrivateUsage]
+            assert writer is not None
+            held.add(writer)
+            (snapshot_entered if kind == "snapshot_end" else live_entered).set()
+            await release.wait()
+        await write_raw(socket, text)
+
+    def observe_queue(writer: SocketWriter, text: str, *, guarded: bool) -> bool:
+        accepted = offer(writer, text, guarded=guarded)
+        frame = decode_frame(text, "server")
+        if accepted and frame["type"] == "committed" and frame["seq"] == 2:
+            queued.set()
+        return accepted
+
+    def observe_purge(writer: SocketWriter, text: str) -> asyncio.Task[None]:
+        if writer in held:
+            stopped.add(writer)
+        if len(stopped) == 2:
+            purged.set()
+        return terminate(writer, text)
+
+    try:
+        with (
+            patch.object(consumer.DocumentSocket, "_write_raw", hold_write),
+            patch.object(SocketWriter, "offer", observe_queue),
+            patch.object(SocketWriter, "terminate", observe_purge),
+            patch("documents.access._publish_access_hint"),
+        ):
+            await hello(viewer)
+            hold_initial_sync = True
+            assert await syncing.connect() == (True, "rebase.v2")
+            await send(syncing, {"type": "hello", "hasConfirmedState": False})
+            assert (await receive(syncing))["type"] == "session"
+            assert (await receive(syncing))["type"] == "sync_begin"
+            await asyncio.wait_for(snapshot_entered.wait(), 1)
+            assert (await service.submit(scenario.submission())).status == "committed"
+            runtime.fanout.mark(document.pk)
+            await asyncio.wait_for(live_entered.wait(), 1)
+            second = replace(scenario.submission(2), operation={
+                "kind": "delete", "targetIds": [{"bunchId": str(scenario.bunch), "counter": 0}],
+            })
+            assert (await service.submit(second)).status == "committed"
+            runtime.fanout.mark(document.pk)
+            await asyncio.wait_for(queued.wait(), 1)
+            response = await database(request, owner, "DELETE", f"documents/{document.pk}")
+            assert response.status_code == 204
+            await asyncio.wait_for(purged.wait(), 1)
+            release.set()
+            assert (await receive(viewer))["seq"] == 1
+            assert await receive(viewer) == {"type": "access_changed", "revoked": True}
+            assert (await viewer.receive_output())["code"] == 4403
+            assert (await receive(syncing))["type"] == "snapshot_end"
+            assert await receive(syncing) == {"type": "access_changed", "revoked": True}
+            assert (await syncing.receive_output())["code"] == 4403
+            assert await rejoining.connect() == (False, 4403)
+    finally:
+        release.set()
+        await viewer.disconnect()
+        await syncing.disconnect()
+        await rejoining.disconnect()
+        await runtime.close()
+        service.close()
+
+
+async def test_access_fails_closed_with_every_database_worker_occupied(
+    scenario: Scenario, layer: SequencerTransport,
+) -> None:
+    cookie = await database(session_cookie, scenario.viewer)
+    runtime = GatewayRuntime(layer)
+    socket = peer(runtime, scenario, cookie)
+    release = Event()
+    entered = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    active = 0
+
+    def count_worker() -> None:
+        nonlocal active
+        active += 1
+        if active == 8:
+            entered.set()
+
+    def occupy_worker() -> None:
+        loop.call_soon_threadsafe(count_worker)
+        release.wait(4)
+
+    work: list[asyncio.Task[None]] = []
+    try:
+        await hello(socket)
+        with patch.object(consumer, "ACCESS_DEADLINE", 1):
+            work = [asyncio.create_task(runtime.database(occupy_worker)) for _ in range(8)]
+            await asyncio.wait_for(entered.wait(), 1)
+            assert await receive(socket) == {"type": "error", "code": "temporarily_unavailable"}
+            assert (await socket.receive_output())["code"] == 4503
+            assert active == 8 and all(not task.done() for task in work)
+    finally:
+        release.set()
+        await asyncio.gather(*work, return_exceptions=True)
+        await socket.disconnect()
+        await runtime.close()
+
+
+async def test_cross_gateway_presence_refresh_after_subscriber_reconnect_and_leave(
+    scenario: Scenario, layer: SequencerTransport,
+) -> None:
+    editor_cookie = await database(session_cookie, scenario.editor)
+    viewer_cookie = await database(session_cookie, scenario.viewer)
+    first = GatewayRuntime(layer)
+    second = GatewayRuntime(layer)
+    editor = peer(first, scenario, editor_cookie)
+    viewer = peer(second, scenario, viewer_cookie)
+    channel = f"{PRESENCE_PREFIX}{scenario.document.pk}"
+    presence: dict[str, object] = {
+        "type": "presence", "confirmedSeq": 0, "anchor": None, "head": None,
+    }
+    interrupt = asyncio.Event()
+    interrupted = asyncio.Event()
+    get_message = PubSub.get_message
+
+    async def interrupt_once(
+        pubsub: PubSub, *, ignore_subscribe_messages: bool, timeout: float,
+    ) -> object:
+        if interrupt.is_set() and not interrupted.is_set():
+            interrupted.set()
+            raise ValkeyDisconnected()
+        return await get_message(  # pyright: ignore[reportUnknownMemberType,reportUnknownVariableType]
+            pubsub, ignore_subscribe_messages=ignore_subscribe_messages, timeout=timeout,
+        )
+
+    try:
+        with patch.object(PubSub, "get_message", interrupt_once):
+            session = await hello(editor)
+            await hello(viewer)
+            await wait_for_subscription(channel, 2)
+            await send(editor, presence)
+            first_frame = await receive(viewer)
+            assert first_frame["type"] == "presence" and first_frame["revision"] == 1
+            assert first_frame["displayName"] == scenario.editor.username
+            assert first_frame["color"] in {"lake", "mulberry", "pine", "ochre"}
+            assert first_frame["presenceId"] not in {session["connectionId"], session["clientId"]}
+            assert set(first_frame) == {
+                *presence, "displayName", "color", "presenceId", "revision", "expiresAt",
+            }
+            assert 0 < cast(int, first_frame["expiresAt"]) - wall_ms() <= 6000
+            assert await editor.receive_nothing()
+
+            interrupt.set()
+            await asyncio.wait_for(interrupted.wait(), 1)
+            await wait_for_subscription(channel, 1)
+            await wait_for_subscription(channel, 2)
+            await send(editor, presence)
+            refreshed = await receive(viewer)
+            assert refreshed["presenceId"] == first_frame["presenceId"]
+            assert refreshed["revision"] == 2
+            await editor.disconnect()
+            left = await receive(viewer)
+            assert left["presenceId"] == first_frame["presenceId"] and left["revision"] == 3
+            assert cast(int, left["expiresAt"]) <= wall_ms()
+            assert await asyncio.to_thread(on_database_thread, DocumentOperation.objects.count) == 0
+    finally:
+        await editor.disconnect()
+        await viewer.disconnect()
+        await first.close()
+        await second.close()
 
 
 async def test_reply_must_match_connection_document_and_head(

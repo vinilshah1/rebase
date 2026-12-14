@@ -11,7 +11,11 @@ from django.db import DatabaseError
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from documents.access import ACCESS_PREFIX
+from sync.protocol import ProtocolError, decode_frame, encode_frame
+
 from .authorization import CommittedEvent, GatewayDenied, read_live_events, read_watermarks
+from .presence import LEAVE_PREFIX, MAX_MESSAGE_BYTES, PRESENCE_PREFIX, TTL_MS, wall_ms
 
 if TYPE_CHECKING:
     from .transport import GatewayRuntime
@@ -27,9 +31,11 @@ class LivePeer(Protocol):
     def live(self) -> bool: ...
     @property
     def cursor(self) -> int: ...
+    def access_hint(self) -> None: ...
     async def verify_delivery(self, *, force: bool = False) -> bool: ...
     async def delivery_error(self, reason: str) -> None: ...
     def offer_committed(self, event: CommittedEvent) -> bool: ...
+    def offer_presence(self, frame: dict[str, object], text: str, deadline: float) -> None: ...
 
 
 class HintSubscription(Protocol):
@@ -85,9 +91,11 @@ class LiveFanout:
             return
         for doc_id in documents:
             high = states.get(doc_id)
-            if high is None or any(
-                peer.live and peer.cursor < high for peer in self._members.get(doc_id, ())
-            ):
+            peers = self._members.get(doc_id, ())
+            if high is None:
+                for peer in peers:
+                    peer.access_hint()
+            elif any(peer.live and peer.cursor < high for peer in peers):
                 self.mark(doc_id)
 
     async def _deliver(self, document_id: UUID) -> None:
@@ -162,8 +170,14 @@ class LiveFanout:
                     subscribed: set[str] = set()
                     for document_id in self._members:
                         self.mark(document_id)
+                        for peer in self._members[document_id]:
+                            peer.access_hint()
                     while not self._closed:
-                        current = {f"{HINT_PREFIX}{document_id}" for document_id in self._members}
+                        current = {
+                            f"{prefix}{document_id}"
+                            for document_id in self._members
+                            for prefix in (HINT_PREFIX, ACCESS_PREFIX, PRESENCE_PREFIX)
+                        }
                         if current - subscribed:
                             await pubsub.subscribe(*(current - subscribed))  # pyright: ignore[reportUnknownMemberType]
                         if subscribed - current:
@@ -178,24 +192,59 @@ class LiveFanout:
                         )
                         if message is not None:
                             self._hint(message.get("channel"), message.get("data"))
+                            await asyncio.sleep(0)
             except (OSError, RedisError, TimeoutError):
                 await asyncio.sleep(0.25)
 
     def _hint(self, channel: object, data: object) -> None:
-        if not isinstance(channel, bytes) or not isinstance(data, bytes) or len(data) > 160:
+        if not isinstance(channel, bytes) or not isinstance(data, bytes):
             return
         try:
             name = channel.decode("ascii")
-            if not name.startswith(HINT_PREFIX):
+            prefix, _, suffix = name.rpartition(":")
+            document_id = UUID(suffix)
+            if suffix != str(document_id) or document_id not in self._members:
                 return
-            document_id = UUID(name.removeprefix(HINT_PREFIX))
+            if prefix == PRESENCE_PREFIX[:-1]:
+                self._presence(document_id, data)
+                return
+            if prefix not in (HINT_PREFIX[:-1], ACCESS_PREFIX[:-1]) or len(data) > 160:
+                return
             payload = json.loads(data)
-        except (ValueError, UnicodeError):
+        except (ValueError, UnicodeError, RecursionError):
             return
         if isinstance(payload, dict) and cast(dict[str, object], payload).get("documentId") == str(
             document_id
         ):
-            self.mark(document_id)
+            if prefix == ACCESS_PREFIX[:-1]:
+                for peer in self._members[document_id]:
+                    peer.access_hint()
+            else:
+                self.mark(document_id)
+
+    def _presence(self, document_id: UUID, data: bytes) -> None:
+        if len(data) > MAX_MESSAGE_BYTES:
+            return
+        leave_prefix = LEAVE_PREFIX.encode("ascii")
+        leave = data.startswith(leave_prefix)
+        try:
+            text = data.removeprefix(leave_prefix).decode("ascii")
+            frame = decode_frame(text, "server")
+        except (ProtocolError, UnicodeError):
+            return
+        if frame["type"] != "presence":
+            return
+        remaining = cast(int, frame["expiresAt"]) - wall_ms()
+        if leave:
+            if not -TTL_MS < remaining < TTL_MS:
+                return
+            remaining += TTL_MS
+            text = encode_frame({**frame, "expiresAt": 1}, "server")
+        elif not 0 < remaining <= 2 * TTL_MS:
+            return
+        deadline = asyncio.get_running_loop().time() + min(remaining, TTL_MS) / 1000
+        for peer in self._members[document_id]:
+            peer.offer_presence(frame, text, deadline)
 
     async def close(self) -> None:
         self._closed = True

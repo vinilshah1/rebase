@@ -4,6 +4,7 @@ import {
   type SavedRun, type ServerFrame,
 } from '../protocol/v2'
 import { DurableSyncClient, type DurableSyncOptions } from './durableSyncClient'
+import type { PeerPresence } from './peerPresence'
 
 const DOCUMENT = '11111111-1111-4111-8111-111111111111'
 const TAB = '22222222-2222-4222-8222-222222222222'
@@ -28,8 +29,11 @@ class FakeSocket {
     this.onopen?.call(this as unknown as WebSocket, new Event('open'))
   }
   message(frame: ServerFrame) {
+    this.raw(encodeFrame(frame, 'server'))
+  }
+  raw(data: string) {
     this.onmessage?.call(this as unknown as WebSocket, new MessageEvent('message', {
-      data: encodeFrame(frame, 'server'),
+      data,
     }))
   }
   lost() {
@@ -99,6 +103,107 @@ const receipt = (head: Extract<ClientFrame, { type: 'submit' }>, seq: number): H
 
 beforeEach(() => vi.useFakeTimers({ now: 10_000 }))
 afterEach(() => vi.useRealTimers())
+
+describe('access changes and presence', () => {
+  it('keeps a frozen draft on downgrade, rejoins read-only and stops on revocation', () => {
+    const { client, sockets } = harness()
+    const first = sockets[0]!
+    session(first)
+    full(first)
+    expect(client.apply(insert(0, 'draft'))).toBe(true)
+    const frozen = submitted(first)
+    first.message({ type: 'access_changed', canEdit: false })
+    expect(client.apply(insert(5, '!'))).toBe(false)
+    expect(client.exportDraft()).toEqual({ text: 'draft', unsynced: true })
+    vi.advanceTimersByTime(250)
+
+    const viewer = sockets[1]!
+    viewer.open()
+    expect(viewer.sent[0]).toMatchObject({ type: 'hello', clientId: TAB, head: {
+      opId: frozen.opId, submissionSeq: frozen.submissionSeq, op: frozen.op,
+    } })
+    viewer.message({ type: 'session', clientId: TAB, canEdit: false, connectionId: CONNECTION })
+    viewer.message({
+      type: 'sync_begin', syncId: SYNC, mode: 'delta', baseSeq: 0, highWater: 0,
+      nextExpectedSubmissionSeq: 1, headReceipt: null, canEdit: false, formatVersion: snapshotFormat,
+    })
+    viewer.message({ type: 'sync_end', syncId: SYNC, highWater: 0 })
+    expect(client.state.phase).toBe('read_only')
+    expect(viewer.sent.map(frame => frame.type)).toEqual(['hello', 'sync_ready'])
+    viewer.message({ type: 'access_changed', revoked: true })
+    expect(client.state).toMatchObject({ phase: 'blocked', reason: 'access_revoked' })
+    expect(client.exportDraft()).toEqual({ text: 'draft', unsynced: true })
+    vi.advanceTimersByTime(10_000)
+    expect(sockets).toHaveLength(2)
+    client.dispose()
+  })
+
+  it('projects known tombstones and ignores malformed, behind, unknown and older updates', () => {
+    let peers: readonly PeerPresence[] = []
+    const { client, sockets } = harness({
+      onPresence: rows => { peers = rows }, monotonicNow: Date.now,
+    })
+    const socket = sockets[0]!
+    session(socket)
+    full(socket, 'ac', 3, [run(BUNCH, 0, 1), { ...run(BUNCH, 1, 1), isDeleted: true }, run(BUNCH, 2, 1)])
+    const frame = {
+      type: 'presence' as const, confirmedSeq: 3, anchor: { bunchId: BUNCH, counter: 1 },
+      head: { bunchId: BUNCH, counter: 2 }, presenceId: DOCUMENT,
+      displayName: 'Editor', color: '#2563eb', expiresAt: Date.now() + 6000, revision: 1,
+    }
+    socket.raw(JSON.stringify({ ...frame, revision: -1 }))
+    socket.message({ ...frame, confirmedSeq: 4, revision: 1 })
+    socket.message({ ...frame, anchor: { bunchId: TAB, counter: 0 }, revision: 2 })
+    expect(peers).toEqual([])
+    expect(client.state.phase).toBe('ready')
+    socket.message({ ...frame, revision: 3 })
+    expect(peers).toEqual([{ presenceId: DOCUMENT, displayName: 'Editor', color: '#2563eb', anchor: 1, head: 2 }])
+    socket.message({ ...frame, revision: 2, head: null })
+    expect(peers[0]?.head).toBe(2)
+    expect(client.apply(insert(0, 'b'))).toBe(true)
+    expect(peers[0]?.anchor).toBe(2)
+    socket.message({ ...frame, revision: 4, expiresAt: 1, anchor: null, head: null })
+    socket.message({ ...frame, revision: 3 })
+    expect(peers).toEqual([])
+    socket.message({ ...frame, revision: 5 })
+    expect(peers).toHaveLength(1)
+    vi.advanceTimersByTime(5999)
+    expect(peers).toHaveLength(1)
+    vi.advanceTimersByTime(1)
+    expect(peers).toEqual([])
+    client.dispose()
+  })
+
+  it('coalesces and refreshes stable local selections without sending optimistic IDs', () => {
+    const { client, sockets } = harness({ monotonicNow: Date.now })
+    const socket = sockets[0]!
+    session(socket)
+    full(socket, 'ab', 1, [run(BUNCH, 0, 2)])
+    const presence = () => socket.sent.filter(frame => frame.type === 'presence')
+    client.setSelection(0, 1)
+    client.setSelection(1, 2)
+    vi.advanceTimersByTime(1)
+    expect(presence()).toEqual([{
+      type: 'presence', confirmedSeq: 1, anchor: { bunchId: BUNCH, counter: 0 },
+      head: { bunchId: BUNCH, counter: 1 },
+    }])
+    client.setSelection(0, 0)
+    vi.advanceTimersByTime(98)
+    expect(presence()).toHaveLength(1)
+    vi.advanceTimersByTime(2)
+    expect(presence()).toHaveLength(2)
+    expect(presence()[1]).toMatchObject({ anchor: null, head: null })
+    vi.advanceTimersByTime(2000)
+    expect(presence()).toHaveLength(3)
+    expect(client.apply(insert(2, 'c'))).toBe(true)
+    client.setSelection(3, 3)
+    vi.advanceTimersByTime(2000)
+    expect(presence()).toHaveLength(3)
+    client.dispose()
+    vi.advanceTimersByTime(2000)
+    expect(presence()).toHaveLength(3)
+  })
+})
 
 describe('durable websocket synchronization', () => {
   it('keeps a staged snapshot private if sync_end is lost', () => {

@@ -23,7 +23,7 @@ from editing.identity import (
 from editing.models import DocumentOperation, DocumentSnapshot
 from editing.permissions import DocumentRole, document_role
 from editing.receipts import ReceiptHead
-from editing.sessions import EditingProgress, progress_in_snapshot
+from editing.sessions import EditingProgress, bound_client, progress_in_snapshot
 from sync.protocol import (
     BOUNDS,
     Operation,
@@ -41,11 +41,18 @@ class GatewayDenied(Exception):
     pass
 
 
+class AccessChanged(GatewayDenied):
+    def __init__(self, can_edit: bool) -> None:
+        super().__init__("access_changed")
+        self.can_edit = can_edit
+
+
 @dataclass(frozen=True)
 class Access:
     document: Document
     user_id: UUID
     role: DocumentRole
+    display_name: str
 
 
 @dataclass(frozen=True)
@@ -92,7 +99,24 @@ def access(session_key: str, document_id: UUID) -> Access:
         raise GatewayDenied("permission_denied")
     if document.quarantined_at is not None:
         raise GatewayDenied("document_quarantined")
-    return Access(document, user.pk, role)
+    return Access(document, user.pk, role, user.username)
+
+
+def recheck(session_key: str, document_id: UUID, editor: VerifiedIdentity | None) -> Access:
+    with transaction.atomic(durable=True), connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        allowed = access(session_key, document_id)
+        if editor is not None and allowed.user_id == editor.user_id and allowed.role != "viewer":
+            try:
+                client = bound_client(
+                    allowed.document, editor.user_id, editor.client_id, editor.credential_hash,
+                    lock=False,
+                )
+            except EditingAccessDenied:
+                raise AccessChanged(False) from None
+            if client is not None and client.closed_at is not None:
+                raise AccessChanged(False)
+        return allowed
 
 
 def bootstrap(session_key: str, document_id: UUID, hello: dict[str, object], ip: str) -> Bootstrap:

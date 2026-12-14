@@ -13,7 +13,11 @@
     "pendingBytes": 2097152,
     "pendingUnits": 20000,
     "outgoingFrames": 128,
-    "outgoingBytes": 2097152
+    "outgoingBytes": 2097152,
+    "presenceUpdatesPerSecond": 10,
+    "presenceRefreshMs": 2000,
+    "presenceTtlMs": 6000,
+    "presencePeers": 64
   },
   "records": {
     "element": {"bunchId": "uuid", "counter": "natural"},

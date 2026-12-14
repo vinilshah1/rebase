@@ -1,6 +1,7 @@
 """A bounded single writer for each WebSocket."""
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
@@ -42,7 +43,10 @@ class SocketWriter:
         self._max_frames = max_frames
         self._max_bytes = max_bytes
         self._send_timeout = send_timeout
-        self._queue: asyncio.Queue[_Frame] = asyncio.Queue(maxsize=max_frames)
+        self._queue: deque[_Frame] = deque()
+        self._presence: dict[str, tuple[int, float, str]] = {}
+        self._wake = asyncio.Event()
+        self._terminal: str | None = None
         self._frames = self._bytes = 0
         self._closed = False
         self._failure: asyncio.Future[None] | None = None
@@ -51,6 +55,7 @@ class SocketWriter:
     def _stop(self, reason: str) -> None:
         if not self._closed:
             self._closed = True
+            self._purge()
             self._failure = asyncio.ensure_future(self._fail(reason))
 
     def _enqueue(self, text: str, guarded: bool, waiter: asyncio.Future[None] | None) -> bool:
@@ -63,11 +68,22 @@ class SocketWriter:
         frame = _Frame(text, size, asyncio.get_running_loop().time(), guarded, waiter)
         self._frames += 1
         self._bytes += size
-        self._queue.put_nowait(frame)
+        self._queue.append(frame)
+        self._wake.set()
         return True
 
     def offer(self, text: str, *, guarded: bool) -> bool:
         return self._enqueue(text, guarded, None)
+
+    def offer_presence(self, identity: str, revision: int, expires: float, text: str) -> None:
+        if self._closed:
+            return
+        previous = self._presence.get(identity)
+        if previous is None and len(self._presence) >= BOUNDS["presencePeers"]:
+            return
+        if previous is None or revision > previous[0]:
+            self._presence[identity] = revision, expires, text
+            self._wake.set()
 
     async def send(self, text: str, *, guarded: bool) -> None:
         future: asyncio.Future[None] = asyncio.get_running_loop().create_future()
@@ -84,39 +100,65 @@ class SocketWriter:
             else:
                 frame.sent.set_exception(DeliveryStopped())
 
+    def _purge(self) -> None:
+        while self._queue:
+            self._retire(self._queue.popleft(), sent=False)
+        self._presence.clear()
+        self._wake.set()
+
+    def terminate(self, text: str) -> asyncio.Task[None]:
+        if not self._closed:
+            self._closed = True
+            self._terminal = text
+            self._purge()
+        return self._task
+
+    async def _write(self, text: str, remaining: float) -> bool:
+        try:
+            async with asyncio.timeout(min(self._send_timeout, remaining)):
+                await self._send(text)
+        except TimeoutError:
+            self._stop("socket_send_timeout")
+            return False
+        except OSError:
+            self._stop("socket_disconnected")
+            return False
+        return True
+
     async def _run(self) -> None:
         try:
             while not self._closed:
-                frame = await self._queue.get()
+                now = asyncio.get_running_loop().time()
+                if not self._queue:
+                    if self._presence:
+                        _, expires, text = self._presence.pop(next(iter(self._presence)))
+                        if expires > now and self._can_deliver():
+                            if not await self._write(text, self._send_timeout):
+                                return
+                        continue
+                    self._wake.clear()
+                    await self._wake.wait()
+                    continue
+                frame = self._queue.popleft()
                 sent = False
                 try:
-                    if self._closed:
-                        return
                     if frame.guarded and not self._can_deliver():
                         self._stop("access_check_stale")
                         return
-                    age = asyncio.get_running_loop().time() - frame.queued_at
-                    remaining = OLDEST_FRAME - age
+                    remaining = OLDEST_FRAME - (now - frame.queued_at)
                     if remaining <= 0:
                         self._stop("outgoing_expired")
                         return
-                    try:
-                        await asyncio.wait_for(
-                            self._send(frame.text), min(self._send_timeout, remaining)
-                        )
-                    except TimeoutError:
-                        self._stop("socket_send_timeout")
+                    sent = await self._write(frame.text, remaining)
+                    if not sent:
                         return
-                    except OSError:
-                        self._stop("socket_disconnected")
-                        return
-                    sent = True
                 finally:
                     self._retire(frame, sent=sent)
+            if self._terminal is not None:
+                await self._write(self._terminal, self._send_timeout)
         finally:
             self._closed = True
-            while not self._queue.empty():
-                self._retire(self._queue.get_nowait(), sent=False)
+            self._purge()
 
     async def close(self) -> None:
         self._closed = True

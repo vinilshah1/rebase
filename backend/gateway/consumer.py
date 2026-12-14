@@ -15,13 +15,16 @@ from sync.protocol import SNAPSHOT_FORMAT, ProtocolError, decode_frame, encode_f
 
 from .authorization import (
     Access,
+    AccessChanged,
     Bootstrap,
     CommittedEvent,
     GatewayDenied,
     access,
     bootstrap,
     read_events,
+    recheck,
 )
+from .presence import COLORS, TTL_MS, UPDATE_INTERVAL, display_name, wall_ms
 from .transport import GatewayBusy, GatewayRuntime
 from .writer import DeliveryStopped, SocketWriter
 
@@ -29,29 +32,37 @@ HELLO_LIMIT = 5.0
 READY_LIMIT = 10.0
 HEARTBEAT = 15.0
 PONG_LIMIT = 10.0
+ACCESS_INTERVAL = 2.0
+ACCESS_DEADLINE = 5.0
 
 
 class DocumentSocket(AsyncWebsocketConsumer):
     def __init__(self, *, runtime: GatewayRuntime) -> None:
         super().__init__()
         self.runtime = runtime
-
-    async def connect(self) -> None:
         self._reserved = False
         self._background: asyncio.Task[None] | None = None
+        self._access_close: asyncio.Task[None] | None = None
         self._ready = False
         self._closing = False
+        self._access_wake = asyncio.Event()
         self._syncing = False
         self._sync_id: UUID | None = None
         self._identity: VerifiedIdentity | None = None
         self._unresolved: tuple[object, object, object] | None = None
         self._writer: SocketWriter | None = None
         self._connection_id = uuid4()
+        self._presence_id = uuid4()
+        self._presence_revision = 0
+        self._presence_left = False
+        self._next_presence = 0.0
         self._cursor = 0
         self._watermark = 0
         self._nonce: str | None = None
         self._can_edit = False
         self._over_limit = 0
+
+    async def connect(self) -> None:
         if "rebase.v2" not in self.scope.get("subprotocols", ()):
             await self.close(code=4400)
             return
@@ -72,6 +83,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
             return
         self._reserved = True
         self._session_key = session_key
+        observed = asyncio.get_running_loop().time()
         try:
             self._access = await self.runtime.database(access, session_key, self._document_id)
         except (
@@ -92,7 +104,8 @@ class DocumentSocket(AsyncWebsocketConsumer):
         self._last_token = now
         self._deadline = now + HELLO_LIMIT
         self._next_ping = now + HEARTBEAT
-        self._last_access = now
+        self._last_access = observed
+        self._access_version = self._access.document.access_version
         await self.accept(subprotocol="rebase.v2")
         self._writer = SocketWriter(self._write_raw, self._writer_failed, self._delivery_fresh)
         self.runtime.fanout.attach(self._document_id, self)
@@ -100,11 +113,15 @@ class DocumentSocket(AsyncWebsocketConsumer):
 
     async def disconnect(self, code: int) -> None:
         self._closing = True
+        self._leave_presence()
         if self._background is not None:
             self._background.cancel()
             await asyncio.gather(self._background, return_exceptions=True)
         if self._writer is not None:
             await self._writer.close()
+        if self._access_close is not None:
+            self._access_close.cancel()
+            await asyncio.gather(self._access_close, return_exceptions=True)
         if self._reserved:
             self.runtime.fanout.detach(self._document_id, self)
             self.runtime.release(self._document_id)
@@ -118,13 +135,22 @@ class DocumentSocket(AsyncWebsocketConsumer):
         return self._cursor
 
     def _delivery_fresh(self) -> bool:
-        return not self._closing and asyncio.get_running_loop().time() - self._last_access < 5
+        return (
+            not self._closing
+            and asyncio.get_running_loop().time() - self._last_access < ACCESS_DEADLINE
+        )
+
+    def access_hint(self) -> None:
+        self._access_wake.set()
 
     async def _write_raw(self, text: str) -> None:
         await self.send(text_data=text)
 
     async def _writer_failed(self, reason: str) -> None:
+        if self._closing:
+            return
         self._closing = True
+        self._leave_presence()
         try:
             await asyncio.wait_for(self.close(code=4503, reason=reason), 2)
         except (TimeoutError, OSError):
@@ -135,16 +161,40 @@ class DocumentSocket(AsyncWebsocketConsumer):
             raise DeliveryStopped()
         await self._writer.send(
             encode_frame(message, "server"),
-            guarded=message["type"]
-            in {
-                "snapshot_chunk",
-                "snapshot_end",
-                "committed",
-                "sync_end",
-                "sync_begin",
-                "session",
-            },
+            guarded=message["type"] not in {"ping", "pong", "error"},
         )
+
+    def _end_access(self, frame: dict[str, object], code: int) -> None:
+        if self._closing:
+            return
+        self._closing = True
+        self._leave_presence()
+        writer = self._writer
+        delivery = writer.terminate(encode_frame(frame, "server")) if writer else None
+        reason = "access_changed" if "canEdit" in frame else None
+        self._access_close = asyncio.create_task(self._close_access(delivery, code, reason))
+
+    async def _close_access(
+        self, delivery: asyncio.Task[None] | None, code: int, reason: str | None
+    ) -> None:
+        try:
+            if delivery is not None:
+                await asyncio.shield(delivery)
+        finally:
+            try:
+                await asyncio.wait_for(self.close(code=code, reason=reason), 2)
+            except (TimeoutError, OSError):
+                pass
+
+    async def _access_denied(self, exc: GatewayDenied) -> None:
+        if isinstance(exc, AccessChanged):
+            self._end_access({"type": "access_changed", "canEdit": exc.can_edit}, 4409)
+        elif str(exc) == "permission_denied":
+            self._end_access({"type": "access_changed", "revoked": True}, 4403)
+        elif str(exc) == "document_quarantined":
+            self._end_access({"type": "error", "code": str(exc)}, 4403)
+        else:
+            await self._deny(str(exc))
 
     async def _deny(self, reason: str, code: int = 4403) -> None:
         if self._closing:
@@ -187,7 +237,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
             elif kind == "ping":
                 await self._send({"type": "pong", "nonce": frame["nonce"]})
             elif kind == "presence" and self._ready:
-                return  # Presence fanout is implemented with access invalidation in Task 12.
+                self._receive_presence(frame)
             else:
                 raise ProtocolError("Unexpected client frame")
         except DeliveryStopped:
@@ -195,7 +245,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
         except ProtocolError:
             await self._deny("invalid_frame", 4400)
         except GatewayDenied as exc:
-            await self._deny(str(exc))
+            await self._access_denied(exc)
         except (DatabaseError, GatewayBusy, TimeoutError):
             await self._deny("temporarily_unavailable", 4503)
 
@@ -209,14 +259,18 @@ class DocumentSocket(AsyncWebsocketConsumer):
         self._progress()
         peer = self.scope.get("client")
         ip = peer[0] if peer is not None else "unknown"
+        observed = asyncio.get_running_loop().time()
         data = await self.runtime.database(
             bootstrap, self._session_key, self._document_id, frame, ip
         )
-        if data.access.user_id != self._access.user_id:
-            raise GatewayDenied("permission_denied")
-        self._record_access(data.access)
+        self._validate_access(data.access)
+        self._last_access = max(self._last_access, observed)
         self._identity = data.identity
         self._can_edit = data.progress.can_edit
+        if data.access.document.access_version < self._access_version:
+            await self._check_access()
+        else:
+            self._access_version = data.access.document.access_version
         self._watermark = data.progress.high_water
         self._cursor = data.base
         self._sync_id = uuid4()
@@ -267,7 +321,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
         sync_id = str(self._sync_id)
         index = 0
         for offset in range(0, len(data.text), 36_000):
-            if asyncio.get_running_loop().time() - self._last_access >= 2:
+            if asyncio.get_running_loop().time() - self._last_access >= ACCESS_INTERVAL:
                 await self._check_access()
             text = b64encode(data.text[offset : offset + 36_000]).decode("ascii")
             await self._send(
@@ -276,7 +330,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
             index += 1
             self._progress()
         for offset in range(0, len(data.runs), 256):
-            if asyncio.get_running_loop().time() - self._last_access >= 2:
+            if asyncio.get_running_loop().time() - self._last_access >= ACCESS_INTERVAL:
                 await self._check_access()
             await self._send(
                 {
@@ -298,17 +352,28 @@ class DocumentSocket(AsyncWebsocketConsumer):
             }
         )
 
-    def _record_access(self, allowed: Access) -> None:
+    def _validate_access(self, allowed: Access) -> None:
         if self._access.user_id != allowed.user_id:
             raise GatewayDenied("permission_denied")
         if self._access.role != allowed.role:
-            raise GatewayDenied("access_changed")
-        self._last_access = asyncio.get_running_loop().time()
+            raise AccessChanged(allowed.role != "viewer")
 
-    async def _check_access(self) -> Access:
-        allowed = await self.runtime.database(access, self._session_key, self._document_id)
-        self._record_access(allowed)
-        return allowed
+    async def _check_access(self) -> None:
+        observed = asyncio.get_running_loop().time()
+        editor = self._identity if self._can_edit else None
+        allowed = await self.runtime.database(recheck, self._session_key, self._document_id, editor)
+        if self._closing:
+            raise DeliveryStopped()
+        self._validate_access(allowed)
+        if (
+            editor is None and self._can_edit
+            and allowed.document.access_version > self._access_version
+        ):
+            # A baseline installed an editor identity while this check was in flight.
+            await self._check_access()
+            return
+        self._access_version = max(self._access_version, allowed.document.access_version)
+        self._last_access = max(self._last_access, observed)
 
     async def _page(self, high_water: int) -> None:
         allowed, events = await self.runtime.database(
@@ -319,7 +384,9 @@ class DocumentSocket(AsyncWebsocketConsumer):
             high_water,
             self._identity.client_id if self._identity is not None else None,
         )
-        self._record_access(allowed)
+        self._validate_access(allowed)
+        if allowed.document.access_version > self._access_version:
+            await self._check_access()
         for event in events:
             await self._send(event)
             self._cursor = cast(int, event["seq"])
@@ -328,16 +395,18 @@ class DocumentSocket(AsyncWebsocketConsumer):
     async def verify_delivery(self, *, force: bool = False) -> bool:
         if not self.live:
             return False
-        if not force and asyncio.get_running_loop().time() - self._last_access < 2:
+        if not force and asyncio.get_running_loop().time() - self._last_access < ACCESS_INTERVAL:
             return True
         try:
             await self._check_access()
         except GatewayDenied as exc:
-            await self._deny(str(exc))
+            await self._access_denied(exc)
+            return False
+        except DeliveryStopped:
             return False
         except (DatabaseError, GatewayBusy, TimeoutError):
             if not self._delivery_fresh():
-                await self._deny("temporarily_unavailable", 4503)
+                self._end_access({"type": "error", "code": "temporarily_unavailable"}, 4503)
             return False
         return self.live
 
@@ -360,9 +429,53 @@ class DocumentSocket(AsyncWebsocketConsumer):
             self._unresolved = None
         return True
 
+    def _receive_presence(self, frame: dict[str, object]) -> None:
+        now = asyncio.get_running_loop().time()
+        if (
+            not self._delivery_fresh()
+            or now < self._next_presence
+            or cast(int, frame["confirmedSeq"]) > self._cursor
+        ):
+            return
+        self._next_presence = now + UPDATE_INTERVAL
+        self._publish_presence(frame)
+
+    def _leave_presence(self) -> None:
+        if self._presence_revision and not self._presence_left:
+            self._presence_left = True
+            self._publish_presence(
+                {"type": "presence", "confirmedSeq": 0, "anchor": None, "head": None},
+                leave=True,
+            )
+
+    def _publish_presence(self, frame: dict[str, object], *, leave: bool = False) -> None:
+        self._presence_revision += 1
+        slot = (self._access.user_id.int ^ self._document_id.int) % len(COLORS)
+        self.runtime.presence.offer(
+            self._document_id,
+            {
+                **frame,
+                "presenceId": str(self._presence_id),
+                "revision": self._presence_revision,
+                "displayName": display_name(self._access.display_name),
+                "color": COLORS[slot],
+                "expiresAt": wall_ms() + (0 if leave else TTL_MS),
+            },
+            leave=leave,
+        )
+
+    def offer_presence(self, frame: dict[str, object], text: str, deadline: float) -> None:
+        identity = cast(str, frame["presenceId"])
+        if (
+            self.live and self._writer is not None and self._delivery_fresh()
+            and identity != str(self._presence_id)
+        ):
+            self._writer.offer_presence(identity, cast(int, frame["revision"]), deadline, text)
+
     async def _submit(self, frame: dict[str, object]) -> None:
         if not self._can_edit or self._identity is None:
-            raise GatewayDenied("permission_denied")
+            await self._deny("permission_denied")
+            return
         now = asyncio.get_running_loop().time()
         self._tokens = min(60.0, self._tokens + (now - self._last_token) * 30)
         self._last_token = now
@@ -387,6 +500,8 @@ class DocumentSocket(AsyncWebsocketConsumer):
         await self._check_access()
         self._unresolved = head
         result = await self.runtime.submit(self._connection_id, self._identity, frame)
+        if result["status"] in {"permission_denied", "client_closed", "document_quarantined"}:
+            await self._check_access()
         await self._send(result)
         if result["status"] in {"committed", "duplicate"}:
             if cast(int, result["seq"]) <= self._cursor:
@@ -395,9 +510,20 @@ class DocumentSocket(AsyncWebsocketConsumer):
 
     async def _tick(self) -> None:
         while not self._closing:
-            await asyncio.sleep(0.5)
+            try:
+                async with asyncio.timeout(0.25):
+                    await self._access_wake.wait()
+            except TimeoutError:
+                pass
             now = asyncio.get_running_loop().time()
             try:
+                hinted = self._access_wake.is_set()
+                self._access_wake.clear()
+                if not self._delivery_fresh():
+                    self._end_access({"type": "error", "code": "temporarily_unavailable"}, 4503)
+                    return
+                if hinted or now - self._last_access >= ACCESS_INTERVAL - 0.25:
+                    await self._check_access()
                 if not self._ready and now >= self._deadline:
                     await self._deny("sync_timeout", 4409)
                     return
@@ -407,11 +533,18 @@ class DocumentSocket(AsyncWebsocketConsumer):
                         return
                     self._nonce = uuid4().hex
                     self._next_ping = now + PONG_LIMIT
-                    await self._send({"type": "ping", "nonce": self._nonce})
-                if now - self._last_access >= 2:
-                    await self._check_access()
+                    writer = self._writer
+                    if writer is not None:
+                        writer.offer(
+                            encode_frame({"type": "ping", "nonce": self._nonce}, "server"),
+                            guarded=False,
+                        )
             except GatewayDenied as exc:
-                await self._deny(str(exc))
+                await self._access_denied(exc)
+            except DeliveryStopped:
+                return
             except (DatabaseError, GatewayBusy, TimeoutError):
-                if now - self._last_access >= 5:
-                    await self._deny("temporarily_unavailable", 4503)
+                if not self._delivery_fresh():
+                    self._end_access(
+                        {"type": "error", "code": "temporarily_unavailable"}, 4503
+                    )

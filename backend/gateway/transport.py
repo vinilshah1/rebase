@@ -20,6 +20,8 @@ from sequencing.shards import shard_for
 from sync.protocol import ProtocolError
 from sync.transport import SequencerTransport, internal_message
 
+from .presence import PresencePublisher
+
 SEND_TIMEOUT = 0.5
 REPLY_TIMEOUT = 2.0
 DATABASE_TIMEOUT = 3.0
@@ -85,6 +87,7 @@ class GatewayRuntime:
 
         self.layer = layer
         self.fanout = LiveFanout(self)
+        self.presence = PresencePublisher(MAX_CONNECTIONS)
         self.reply_address = f"gw.{uuid4().hex}"
         self._listener: asyncio.Task[None] | None = None
         self._replies: dict[str, _Reply] = {}
@@ -252,6 +255,7 @@ class GatewayRuntime:
 
     async def close(self) -> None:
         await self.fanout.close()
+        await self.presence.close()
         if self._listener is not None:
             self._listener.cancel()
             await asyncio.gather(self._listener, return_exceptions=True)

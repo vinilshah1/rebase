@@ -1,4 +1,7 @@
-import { decodeFrame, encodeFrame, ProtocolError, type ClientFrame, type ServerFrame } from '../protocol/v2'
+import {
+  bounds, decodeFrame, encodeFrame, PresenceProtocolError, ProtocolError,
+  type ClientFrame, type ServerFrame, type WireId,
+} from '../protocol/v2'
 import {
   beginRecovery,
   createDurableState,
@@ -10,18 +13,22 @@ import {
   type DurableState,
 } from './durableState'
 import type { LocalChange } from './reconcile'
+import { knownCursor, PeerPresenceTracker, type PeerPresence } from './peerPresence'
 import { SyncStage } from './syncStage'
 
 type Socket = Pick<WebSocket, 'readyState' | 'onopen' | 'onmessage' | 'onerror' | 'onclose' | 'send' | 'close'>
+  & Partial<Pick<WebSocket, 'bufferedAmount'>>
 type Timer = ReturnType<typeof setTimeout>
 
 export interface DurableSyncOptions {
   documentId: string
   origin: string
   onState: (state: DurableState) => void
+  onPresence?: (peers: readonly PeerPresence[]) => void
   socket?: (url: string, protocol: string) => Socket
   fetch?: typeof fetch
   now?: () => number
+  monotonicNow?: () => number
   random?: () => number
   uuid?: () => string
   unloadTarget?: Pick<Window, 'addEventListener' | 'removeEventListener'>
@@ -36,9 +43,11 @@ export class DurableSyncClient {
   private readonly options: DurableSyncOptions
   private readonly endpoint: URL
   private readonly now: () => number
+  private readonly monotonicNow: () => number
   private readonly random: () => number
   private readonly uuid: () => string
   private readonly unloadTarget: DurableSyncOptions['unloadTarget']
+  private readonly peers: PeerPresenceTracker
   private current: DurableState
   private socket: Socket | null = null
   private stage: SyncStage | null = null
@@ -57,6 +66,9 @@ export class DurableSyncClient {
   private closeInFlight = false
   private stopped = false
   private warningInstalled = false
+  private selection: { anchor: WireId | null; head: WireId | null } | null = null
+  private presenceTimer: Timer | undefined
+  private lastPresence = -Infinity
 
   constructor(options: DurableSyncOptions) {
     if (!UUID.test(options.documentId)) throw new Error('Invalid document identifier')
@@ -70,10 +82,14 @@ export class DurableSyncClient {
     }
     this.endpoint.protocol = this.endpoint.protocol === 'https:' ? 'wss:' : 'ws:'
     this.now = options.now ?? Date.now
+    this.monotonicNow = options.monotonicNow ?? (() => performance.now())
     this.random = options.random ?? Math.random
     this.uuid = options.uuid ?? (() => crypto.randomUUID())
     this.unloadTarget = options.unloadTarget ?? (typeof window === 'undefined' ? undefined : window)
     this.current = createDurableState(this.uuid())
+    this.peers = new PeerPresenceTracker(
+      () => this.current, peers => options.onPresence?.(peers), this.now, this.monotonicNow,
+    )
   }
 
   get state(): DurableState { return this.current }
@@ -92,6 +108,16 @@ export class DurableSyncClient {
       this.flush()
     }
     return result.accepted
+  }
+
+  setSelection(anchor: number, head: number): void {
+    const { idList } = this.current.local
+    if (!this.hasBaseline || this.disposed || ![anchor, head].every(
+      index => Number.isInteger(index) && index >= 0 && index <= idList.length,
+    )) return
+    this.selection = { anchor: idList.cursorAt(anchor, 'left'), head: idList.cursorAt(head, 'left') }
+    this.schedulePresence(Math.max(0, this.lastPresence
+      + 1000 / bounds.presenceUpdatesPerSecond - this.monotonicNow()))
   }
 
   exportDraft(): { text: string; unsynced: boolean } {
@@ -136,6 +162,7 @@ export class DurableSyncClient {
       if (this.disposed) return draft
       this.disconnect()
       this.session = null
+      this.selection = null
       this.hasBaseline = false
       this.forceFull = false
       this.closingIdentity = false
@@ -165,6 +192,7 @@ export class DurableSyncClient {
   }
 
   private update(state: DurableState): void {
+    const changed = this.current.local !== state.local
     this.current = state
     const dirty = state.pending.length > 0
     if (dirty !== this.warningInstalled) {
@@ -173,6 +201,7 @@ export class DurableSyncClient {
       this.warningInstalled = dirty
     }
     this.options.onState(state)
+    if (changed) this.peers.project()
   }
 
   private open(): void {
@@ -217,12 +246,18 @@ export class DurableSyncClient {
         const raw: unknown = event.data
         if (typeof raw !== 'string') throw new ProtocolError('Expected JSON text')
         this.receive(decodeFrame(raw, 'server'), generation, raw)
-      } catch {
+      } catch (error) {
+        if (error instanceof PresenceProtocolError) return
         this.forceFull = true
         this.scheduleReconnect('invalid_sync')
       }
     }
-    socket.onclose = () => { if (active()) this.scheduleReconnect() }
+    socket.onclose = event => {
+      if (!active()) return
+      if (event.code === 4403) this.stop('access_revoked')
+      else if (event.reason === 'access_changed') this.accessChanged()
+      else this.scheduleReconnect()
+    }
     socket.onerror = () => { if (active()) this.scheduleReconnect() }
   }
 
@@ -275,6 +310,7 @@ export class DurableSyncClient {
             this.syncWatch = undefined
             this.update(next)
             this.flush()
+            this.schedulePresence(0)
           } else if (frame.type === 'snapshot_chunk' || frame.type === 'committed') {
             this.watchSync(ACTIVE_SYNC_TIMEOUT)
           }
@@ -298,20 +334,50 @@ export class DurableSyncClient {
       }
       case 'access_changed':
         if ('revoked' in frame) this.stop('access_revoked')
-        else {
-          this.update({ ...this.current, canEdit: false })
-          this.scheduleReconnect('access_changed')
-        }
+        else this.accessChanged()
         return
       case 'error':
         if (['document_quarantined', 'permission_denied', 'client_closed', 'invalid_resume'].includes(frame.code)) {
           this.stop(frame.code)
         } else this.scheduleReconnect(frame.code)
         return
-      case 'pong':
       case 'presence':
+        if (this.presenceReady()) this.peers.receive(frame)
+        return
+      case 'pong':
         return
     }
+  }
+
+  private accessChanged(): void {
+    this.scheduleReconnect('access_changed', false)
+  }
+
+  private presenceReady(): boolean {
+    return this.socket?.readyState === OPEN && this.hasBaseline && this.syncWatch === undefined
+      && this.stage === null && !this.closingIdentity && !this.stopped && !this.disposed
+  }
+
+  private schedulePresence(delay: number): void {
+    clearTimeout(this.presenceTimer)
+    if (this.selection === null || !this.presenceReady()) return
+    this.presenceTimer = setTimeout(() => {
+      const selection = this.selection
+      if (selection === null || !this.presenceReady()) return
+      if (this.socket?.bufferedAmount || !knownCursor(this.current, selection.anchor)
+          || !knownCursor(this.current, selection.head)) {
+        this.schedulePresence(bounds.presenceRefreshMs)
+        return
+      }
+      try {
+        this.send({ type: 'presence', confirmedSeq: this.current.lastSeq, ...selection })
+        this.lastPresence = this.monotonicNow()
+      } catch {
+        this.scheduleReconnect()
+        return
+      }
+      this.schedulePresence(bounds.presenceRefreshMs)
+    }, delay)
   }
 
   private requestRecovery(): void {
@@ -362,21 +428,23 @@ export class DurableSyncClient {
   private disconnect(): void {
     clearTimeout(this.retry)
     clearTimeout(this.syncWatch)
+    clearTimeout(this.presenceTimer)
     this.retry = this.syncWatch = undefined
     this.stage = null
     const socket = this.socket
     this.socket = null
+    this.peers.clear()
     if (socket !== null) {
       socket.onopen = socket.onmessage = socket.onerror = socket.onclose = null
       if (socket.readyState < 2) socket.close()
     }
   }
 
-  private scheduleReconnect(reason = 'disconnected'): void {
+  private scheduleReconnect(reason = 'disconnected', canEdit = this.current.canEdit): void {
     this.disconnect()
     if (this.disposed || this.closingIdentity || this.stopped || this.reconnect !== undefined) return
     this.update({
-      ...this.current, phase: 'recovering', reason,
+      ...this.current, phase: 'recovering', reason, canEdit,
       recoverySince: this.current.recoverySince ?? this.now(),
     })
     const interval = Math.min(5_000, 250 * 2 ** Math.min(this.reconnectAttempt++, 5))

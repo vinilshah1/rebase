@@ -56,6 +56,70 @@ async def test_stale_access_drops_a_document_frame_before_the_socket_write() -> 
         await writer.close()
 
 
+async def test_revocation_purges_a_full_fifo_and_pending_presence_before_control() -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    messages: list[str] = []
+
+    async def send(text: str) -> None:
+        if text == "in flight":
+            entered.set()
+            await release.wait()
+        messages.append(text)
+
+    async def fail(reason: str) -> None:
+        pytest.fail(reason)
+
+    writer = SocketWriter(send, fail, lambda: True, max_frames=2)
+    try:
+        assert writer.offer("in flight", guarded=True)
+        await asyncio.wait_for(entered.wait(), 1)
+        waiting = asyncio.create_task(writer.send("queued snapshot", guarded=True))
+        await asyncio.sleep(0)
+        writer.offer_presence("peer", 1, asyncio.get_running_loop().time() + 6, "presence")
+        delivery = writer.terminate("access changed")
+        assert not writer.offer("late committed", guarded=True)
+        with pytest.raises(DeliveryStopped):
+            await waiting
+        release.set()
+        await asyncio.wait_for(delivery, 1)
+        assert messages == ["in flight", "access changed"]
+    finally:
+        await writer.close()
+
+
+async def test_presence_is_replaceable_and_ordered_frames_take_priority() -> None:
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    messages: list[str] = []
+
+    async def send(text: str) -> None:
+        if text == "first":
+            entered.set()
+            await release.wait()
+        messages.append(text)
+
+    async def fail(reason: str) -> None:
+        pytest.fail(reason)
+
+    writer = SocketWriter(send, fail, lambda: True, max_frames=2)
+    try:
+        assert writer.offer("first", guarded=True)
+        await asyncio.wait_for(entered.wait(), 1)
+        expires = asyncio.get_running_loop().time() + 6
+        for revision in range(1, 100):
+            writer.offer_presence("one peer", revision, expires, str(revision))
+        writer.offer_presence("one peer", 2, expires, "stale")
+        writer.offer_presence("expired peer", 1, expires - 6, "expired")
+        assert writer.offer("second", guarded=True)
+        release.set()
+        await wait_until(lambda: len(messages) >= 3, 1)
+        await writer.close()
+        assert messages == ["first", "second", "99"]
+    finally:
+        await writer.close()
+
+
 async def wait_until(predicate: Callable[[], bool], timeout: float) -> None:
     async with asyncio.timeout(timeout):
         while not predicate():

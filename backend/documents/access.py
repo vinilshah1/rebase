@@ -13,6 +13,7 @@ from .models import MAX_WIRE_INTEGER, Document
 from .tree import conflict
 
 logger = logging.getLogger(__name__)
+ACCESS_PREFIX = "rebase:v2:access:"
 
 
 def _publish_access_hint(document_id: UUID) -> None:
@@ -24,7 +25,7 @@ def _publish_access_hint(document_id: UUID) -> None:
             retry=Retry(NoBackoff(), 0),
         ) as client:
             client.publish(  # pyright: ignore[reportUnknownMemberType]
-                f"rebase:v2:access:{document_id}", json.dumps({"documentId": str(document_id)})
+                f"{ACCESS_PREFIX}{document_id}", json.dumps({"documentId": str(document_id)})
             )
     except (RedisError, OSError, ValueError):
         logger.warning("Document access hint could not be sent")
