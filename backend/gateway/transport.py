@@ -1,8 +1,9 @@
 """One process-addressed reply loop and lease cache per gateway."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
@@ -25,6 +26,7 @@ DATABASE_TIMEOUT = 3.0
 ROUTE_TTL = 2.0
 MAX_CONNECTIONS = 256
 MAX_ACTIVE_DOCUMENTS = 128
+MAX_SYNCS = 4
 CORRELATION_FIELDS = (
     "requestId",
     "connectionId",
@@ -79,12 +81,16 @@ class GatewayBusy(Exception):
 
 class GatewayRuntime:
     def __init__(self, layer: SequencerTransport) -> None:
+        from .fanout import LiveFanout
+
         self.layer = layer
+        self.fanout = LiveFanout(self)
         self.reply_address = f"gw.{uuid4().hex}"
         self._listener: asyncio.Task[None] | None = None
         self._replies: dict[str, _Reply] = {}
         self._documents: dict[UUID, int] = {}
         self._connections = 0
+        self._syncs = 0
         self._routes: dict[int, Route] = {}
         self._refresh_at = 0.0
         self._refresh = asyncio.Lock()
@@ -108,6 +114,16 @@ class GatewayRuntime:
             self._documents[document_id] = count
         else:
             del self._documents[document_id]
+
+    @contextmanager
+    def sync_slot(self) -> Generator[None]:
+        if self._syncs >= MAX_SYNCS:
+            raise GatewayBusy()
+        self._syncs += 1
+        try:
+            yield
+        finally:
+            self._syncs -= 1
 
     async def database[T](self, function: Callable[..., T], *args: object) -> T:
         if self._database_slots.locked():
@@ -235,6 +251,7 @@ class GatewayRuntime:
         }
 
     async def close(self) -> None:
+        await self.fanout.close()
         if self._listener is not None:
             self._listener.cancel()
             await asyncio.gather(self._listener, return_exceptions=True)

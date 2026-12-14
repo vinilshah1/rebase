@@ -236,7 +236,7 @@ The v2 client stages full checkpoints and delta tails before sending `sync_ready
 
 ## Authenticated WebSocket ingress
 
-The production gateway serves `/ws/v2/documents/{documentId}/` with the `rebase.v2` subprotocol. It checks the Django session cookie, the configured origin and current document access. Start the gateway and sequencer against the same private PostgreSQL and TLS Valkey services. The gateway forwards only the verified editing identity and matches replies to the connection and unresolved submission.
+The production gateway serves `/ws/v2/documents/{documentId}/` with the `rebase.v2` subprotocol. It checks the Django session cookie, the configured origin and current document access. Start the gateway and sequencer against the same private PostgreSQL and TLS Valkey services. The gateway forwards only the verified editing identity and matches replies to the connection and unresolved submission. Each gateway shares ordered catch-up work among its local connections. Commit hints wake delivery, and a PostgreSQL watermark poll recovers lost hints. An independent, bounded writer disconnects a peer that stops reading.
 
 Run the ingress tests with the disposable production services. They exercise two independently addressed gateways, a sequencer, session revocation, stale routes and missing replies.
 

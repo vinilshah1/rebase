@@ -26,6 +26,7 @@ from editing.receipts import ReceiptHead
 from editing.sessions import EditingProgress, progress_in_snapshot
 from sync.protocol import (
     BOUNDS,
+    Operation,
     ProtocolError,
     SavedRun,
     encode_frame,
@@ -155,43 +156,81 @@ def bootstrap(session_key: str, document_id: UUID, hello: dict[str, object], ip:
         return Bootstrap(allowed, identity, credential, progress, 0, "full", b"", [])
 
 
+@dataclass(frozen=True)
+class CommittedEvent:
+    seq: int
+    operation: Operation
+    client_id: UUID
+    op_id: UUID
+    ordinal: int
+
+    def frame(self, client_id: UUID | None) -> dict[str, object]:
+        result: dict[str, object] = {"type": "committed", "seq": self.seq, "op": self.operation}
+        if client_id == self.client_id:
+            result["ownReceipt"] = {"opId": str(self.op_id), "submissionSeq": self.ordinal}
+        return result
+
+
+def _tail(document_id: UUID, last: int, target: int) -> list[CommittedEvent]:
+    rows = list(
+        DocumentOperation.objects.filter(
+            document_id=document_id, seq__gt=last, seq__lte=target
+        ).order_by("seq")[:READ_PAGE]
+    )
+    if last < target and not rows:
+        raise GatewayDenied("history_gap")
+    events: list[CommittedEvent] = []
+    encoded = 0
+    for row in rows:
+        if row.seq != last + len(events) + 1:
+            raise GatewayDenied("history_gap")
+        try:
+            op = operation_from_storage(row.op_type, row.payload, row.content_utf16)
+        except ProtocolError:
+            raise GatewayDenied("history_gap") from None
+        event = CommittedEvent(row.seq, op, row.editing_client_id, row.op_id, row.submission_seq)
+        # Count the larger representation, including a possible own receipt.
+        size = len(encode_frame(event.frame(event.client_id), "server"))
+        if encoded + size > 4 * BOUNDS["frameBytes"]:
+            break
+        encoded += size
+        events.append(event)
+    return events
+
+
 def read_events(
     session_key: str,
     document_id: UUID,
     last: int,
-    high_water: int | None,
+    high_water: int,
     client_id: UUID | None,
-) -> tuple[Access, int, list[dict[str, object]]]:
+) -> tuple[Access, list[dict[str, object]]]:
     with transaction.atomic(durable=True), connection.cursor() as cursor:
         cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         allowed = access(session_key, document_id)
-        target = allowed.document.committed_seq if high_water is None else high_water
-        if target > allowed.document.committed_seq or last > target:
+        if high_water > allowed.document.committed_seq or last > high_water:
             raise GatewayDenied("temporarily_unavailable")
-        rows = list(
-            DocumentOperation.objects.filter(
-                document_id=document_id,
-                seq__gt=last,
-                seq__lte=target,
-            ).order_by("seq")[:READ_PAGE]
+        return allowed, [event.frame(client_id) for event in _tail(document_id, last, high_water)]
+
+
+def read_watermarks(documents: tuple[UUID, ...]) -> dict[UUID, int]:
+    return dict(
+        Document.objects.filter(pk__in=documents, quarantined_at__isnull=True).values_list(
+            "id", "committed_seq"
         )
-        if last < target and not rows:
-            raise GatewayDenied("temporarily_unavailable")
-        events: list[dict[str, object]] = []
-        encoded = 0
-        for row in rows:
-            if row.seq != last + len(events) + 1:
-                raise GatewayDenied("temporarily_unavailable")
-            try:
-                op = operation_from_storage(row.op_type, row.payload, row.content_utf16)
-            except ProtocolError:
-                raise GatewayDenied("temporarily_unavailable") from None
-            event: dict[str, object] = {"type": "committed", "seq": row.seq, "op": op}
-            if client_id is not None and row.editing_client_id == client_id:
-                event["ownReceipt"] = {"opId": str(row.op_id), "submissionSeq": row.submission_seq}
-            size = len(encode_frame(event, "server"))
-            if encoded + size > 4 * BOUNDS["frameBytes"]:
-                break
-            encoded += size
-            events.append(event)
-        return allowed, target, events
+    )
+
+
+def read_live_events(document_id: UUID, last: int) -> tuple[int, list[CommittedEvent]]:
+    with transaction.atomic(durable=True), connection.cursor() as cursor:
+        cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        high_water = (
+            Document.objects.filter(pk=document_id, quarantined_at__isnull=True)
+            .values_list("committed_seq", flat=True)
+            .first()
+        )
+        if high_water is None:
+            raise GatewayDenied("permission_denied")
+        if high_water < last:
+            raise GatewayDenied("history_gap")
+        return high_water, _tail(document_id, last, high_water)

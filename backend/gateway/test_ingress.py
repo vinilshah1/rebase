@@ -1,5 +1,6 @@
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Protocol, cast
 from unittest.mock import patch
 from uuid import uuid4
@@ -16,8 +17,9 @@ if not apps.is_installed("editing"):
     pytest.skip("Requires production PostgreSQL and Valkey", allow_module_level=True)
 
 from core.gateway import build_gateway  # noqa: E402
+from documents.models import Document  # noqa: E402
 from editing import test_identity  # noqa: E402
-from editing.models import DocumentOperation, EditingClient  # noqa: E402
+from editing.models import DocumentOperation, DocumentSnapshot, EditingClient  # noqa: E402
 from editing.test_identity import Scenario  # noqa: E402
 from gateway import consumer, transport  # noqa: E402
 from gateway.transport import GatewayRuntime  # noqa: E402
@@ -37,6 +39,7 @@ class Peer(Protocol):
         self, text_data: str | None = None, bytes_data: bytes | None = None
     ) -> None: ...
     async def receive_from(self, timeout: float = 1) -> str: ...
+    async def receive_nothing(self, timeout: float = 0.1, interval: float = 0.01) -> bool: ...
     async def receive_output(self, timeout: float = 1) -> dict[str, object]: ...
     async def disconnect(self, code: int = 1000, timeout: float = 1) -> None: ...
 
@@ -317,6 +320,181 @@ async def test_application_heartbeat_closes_an_unresponsive_peer(
             await hello(socket)
             assert (await receive(socket))["type"] == "ping"
             assert (await receive(socket))["code"] == "heartbeat_timeout"
+    finally:
+        await socket.disconnect()
+        await runtime.close()
+
+
+async def test_resume_before_first_submit_across_gateways_and_handoff_after_sync_ready(
+    scenario: Scenario, layer: SequencerTransport
+) -> None:
+    editor_session = await asyncio.to_thread(
+        on_database_thread, lambda: session_cookie(scenario.editor)
+    )
+    viewer_session = await asyncio.to_thread(
+        on_database_thread, lambda: session_cookie(scenario.viewer)
+    )
+    initial = GatewayRuntime(layer)
+    resuming = GatewayRuntime(layer)
+    worker = SequencerIngress(scenario.worker, layer)
+    running = asyncio.create_task(worker.receive())
+    first_editor = peer(initial, scenario, editor_session)
+    editor = peer(resuming, scenario, editor_session)
+    viewer = peer(initial, scenario, viewer_session)
+    try:
+        issued = await hello(first_editor)
+        await first_editor.disconnect()
+        assert await asyncio.to_thread(on_database_thread, EditingClient.objects.count) == 0
+
+        assert await viewer.connect(timeout=4) == (True, "rebase.v2")
+        await send(viewer, {"type": "hello", "hasConfirmedState": False})
+        assert (await receive(viewer))["clientId"] is None
+        begin = await receive(viewer)
+        assert begin["type"] == "sync_begin" and begin["highWater"] == 0
+        assert (await receive(viewer))["type"] == "snapshot_end"
+        end = await receive(viewer)
+        assert end["type"] == "sync_end"
+
+        resumed = await hello(
+            editor,
+            {
+                "type": "hello",
+                "hasConfirmedState": True,
+                "lastSeq": 0,
+                "clientId": issued["clientId"],
+                "resumeSecret": issued["resumeSecret"],
+            },
+        )
+        assert resumed["clientId"] == issued["clientId"] and "resumeSecret" not in resumed
+        submission = edit_frame(scenario)
+
+        # With no commit hint, the waiting viewer still catches up after handing off its cursor.
+        async def drop_hint(document_id: str, seq: int) -> None:
+            return
+
+        with patch.object(worker, "_hint", drop_hint):
+            await send(editor, submission)
+            assert {frame["type"] for frame in [await receive(editor), await receive(editor)]} == {
+                "submission_result",
+                "committed",
+            }
+            assert await viewer.receive_nothing(timeout=0.6)
+            await send(viewer, {"type": "sync_ready", "syncId": end["syncId"], "lastSeq": 0})
+            assert await receive(viewer) == {"type": "committed", "seq": 1, "op": submission["op"]}
+    finally:
+        await editor.disconnect()
+        await viewer.disconnect()
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        await initial.close()
+        await resuming.close()
+        assert await worker.drain(3)
+
+
+async def test_active_viewer_recovers_lost_final_hint_from_primary_poll(
+    scenario: Scenario, layer: SequencerTransport
+) -> None:
+    editor_session = await asyncio.to_thread(
+        on_database_thread, lambda: session_cookie(scenario.editor)
+    )
+    viewer_session = await asyncio.to_thread(
+        on_database_thread, lambda: session_cookie(scenario.viewer)
+    )
+    writer = GatewayRuntime(layer)
+    listener = GatewayRuntime(layer)
+    worker = SequencerIngress(scenario.worker, layer)
+    running = asyncio.create_task(worker.receive())
+    editor = peer(writer, scenario, editor_session)
+    viewer = peer(listener, scenario, viewer_session)
+    try:
+        await hello(editor)
+        await hello(viewer)
+        assert await viewer.receive_nothing(timeout=0.6)
+
+        async def drop_hint(document_id: str, seq: int) -> None:
+            return
+
+        with patch.object(worker, "_hint", drop_hint):
+            submitted = edit_frame(scenario)
+            await send(editor, submitted)
+            assert await receive(viewer) == {"type": "committed", "seq": 1, "op": submitted["op"]}
+            assert await viewer.receive_nothing(timeout=0.6)
+    finally:
+        await editor.disconnect()
+        await viewer.disconnect()
+        running.cancel()
+        await asyncio.gather(running, return_exceptions=True)
+        await writer.close()
+        await listener.close()
+        assert await worker.drain(3)
+
+
+async def test_live_delivery_refuses_a_gap_without_advancing_cursor(
+    scenario: Scenario, layer: SequencerTransport
+) -> None:
+    cookie = await asyncio.to_thread(on_database_thread, lambda: session_cookie(scenario.viewer))
+    runtime = GatewayRuntime(layer)
+    viewer = peer(runtime, scenario, cookie)
+    try:
+        await hello(viewer)
+        await asyncio.to_thread(
+            on_database_thread,
+            lambda: Document.objects.filter(pk=scenario.document.pk).update(committed_seq=1),
+        )
+        assert await receive(viewer) == {"type": "error", "code": "history_gap"}
+    finally:
+        await viewer.disconnect()
+        await runtime.close()
+
+
+async def test_gateway_falls_back_from_invalid_checkpoint_and_sends_its_tail(
+    scenario: Scenario, layer: SequencerTransport
+) -> None:
+    def seed() -> None:
+        service = scenario.service()
+        try:
+            assert asyncio.run(service.submit(scenario.submission())).status == "committed"
+            second = replace(
+                scenario.submission(2),
+                operation={
+                    "kind": "delete",
+                    "targetIds": [{"bunchId": str(scenario.bunch), "counter": 0}],
+                },
+            )
+            assert asyncio.run(service.submit(second)).status == "committed"
+        finally:
+            service.close()
+        DocumentSnapshot.objects.create(
+            document=scenario.document,
+            seq=1,
+            text_utf16=b"\0\xd8\0\0",
+            id_list_state=[
+                {"bunchId": str(scenario.bunch), "startCounter": 0, "count": 2, "isDeleted": False},
+            ],
+        )
+        DocumentSnapshot.objects.create(
+            document=scenario.document,
+            seq=2,
+            text_utf16=b"A\0",
+            id_list_state=[],
+        )
+
+    await asyncio.to_thread(on_database_thread, seed)
+    cookie = await asyncio.to_thread(on_database_thread, lambda: session_cookie(scenario.viewer))
+    runtime = GatewayRuntime(layer)
+    socket = peer(runtime, scenario, cookie)
+    try:
+        assert await socket.connect(timeout=4) == (True, "rebase.v2")
+        await send(socket, {"type": "hello", "hasConfirmedState": False})
+        assert (await receive(socket))["type"] == "session"
+        begin = await receive(socket)
+        assert begin["type"] == "sync_begin" and (begin["baseSeq"], begin["highWater"]) == (1, 2)
+        assert (await receive(socket))["type"] == "snapshot_chunk"
+        assert (await receive(socket))["type"] == "snapshot_chunk"
+        assert (await receive(socket))["type"] == "snapshot_end"
+        tail = await receive(socket)
+        assert tail["type"] == "committed" and tail["seq"] == 2
+        assert (await receive(socket))["type"] == "sync_end"
     finally:
         await socket.disconnect()
         await runtime.close()

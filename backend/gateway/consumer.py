@@ -13,15 +13,22 @@ from django.http import parse_cookie
 from editing.identity import VerifiedIdentity
 from sync.protocol import SNAPSHOT_FORMAT, ProtocolError, decode_frame, encode_frame
 
-from .authorization import Access, Bootstrap, GatewayDenied, access, bootstrap, read_events
+from .authorization import (
+    Access,
+    Bootstrap,
+    CommittedEvent,
+    GatewayDenied,
+    access,
+    bootstrap,
+    read_events,
+)
 from .transport import GatewayBusy, GatewayRuntime
+from .writer import DeliveryStopped, SocketWriter
 
 HELLO_LIMIT = 5.0
 READY_LIMIT = 10.0
-SEND_LIMIT = 2.0
 HEARTBEAT = 15.0
 PONG_LIMIT = 10.0
-CATCH_UP_TURN = 4
 
 
 class DocumentSocket(AsyncWebsocketConsumer):
@@ -38,8 +45,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
         self._sync_id: UUID | None = None
         self._identity: VerifiedIdentity | None = None
         self._unresolved: tuple[object, object, object] | None = None
-        self._send_lock = asyncio.Lock()
-        self._tail_lock = asyncio.Lock()
+        self._writer: SocketWriter | None = None
         self._connection_id = uuid4()
         self._cursor = 0
         self._watermark = 0
@@ -88,6 +94,8 @@ class DocumentSocket(AsyncWebsocketConsumer):
         self._next_ping = now + HEARTBEAT
         self._last_access = now
         await self.accept(subprotocol="rebase.v2")
+        self._writer = SocketWriter(self._write_raw, self._writer_failed, self._delivery_fresh)
+        self.runtime.fanout.attach(self._document_id, self)
         self._background = asyncio.create_task(self._tick())
 
     async def disconnect(self, code: int) -> None:
@@ -95,24 +103,63 @@ class DocumentSocket(AsyncWebsocketConsumer):
         if self._background is not None:
             self._background.cancel()
             await asyncio.gather(self._background, return_exceptions=True)
+        if self._writer is not None:
+            await self._writer.close()
         if self._reserved:
+            self.runtime.fanout.detach(self._document_id, self)
             self.runtime.release(self._document_id)
 
+    @property
+    def live(self) -> bool:
+        return self._ready and not self._closing
+
+    @property
+    def cursor(self) -> int:
+        return self._cursor
+
+    def _delivery_fresh(self) -> bool:
+        return not self._closing and asyncio.get_running_loop().time() - self._last_access < 5
+
+    async def _write_raw(self, text: str) -> None:
+        await self.send(text_data=text)
+
+    async def _writer_failed(self, reason: str) -> None:
+        self._closing = True
+        try:
+            await asyncio.wait_for(self.close(code=4503, reason=reason), 2)
+        except (TimeoutError, OSError):
+            pass
+
     async def _send(self, message: dict[str, object]) -> None:
-        async with self._send_lock:
-            if not self._closing:
-                await asyncio.wait_for(
-                    self.send(text_data=encode_frame(message, "server")), SEND_LIMIT
-                )
+        if self._writer is None or self._closing:
+            raise DeliveryStopped()
+        await self._writer.send(
+            encode_frame(message, "server"),
+            guarded=message["type"]
+            in {
+                "snapshot_chunk",
+                "snapshot_end",
+                "committed",
+                "sync_end",
+                "sync_begin",
+                "session",
+            },
+        )
 
     async def _deny(self, reason: str, code: int = 4403) -> None:
         if self._closing:
             return
         try:
             await self._send({"type": "error", "code": reason})
+        except DeliveryStopped:
+            return
         finally:
-            self._closing = True
-            await self.close(code=code)
+            if not self._closing:
+                self._closing = True
+                try:
+                    await asyncio.wait_for(self.close(code=code), 2)
+                except (TimeoutError, OSError):
+                    pass
 
     async def receive(self, text_data: str | None = None, bytes_data: bytes | None = None) -> None:
         if self._closing:
@@ -128,7 +175,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
                 if frame["syncId"] != str(self._sync_id) or frame["lastSeq"] != self._watermark:
                     raise ProtocolError("Incorrect sync_ready")
                 self._ready = True
-                await self._catch_up()
+                self.runtime.fanout.mark(self._document_id)
             elif kind == "submit" and self._ready:
                 await self._submit(frame)
             elif kind == "resync_request" and self._ready:
@@ -143,6 +190,8 @@ class DocumentSocket(AsyncWebsocketConsumer):
                 return  # Presence fanout is implemented with access invalidation in Task 12.
             else:
                 raise ProtocolError("Unexpected client frame")
+        except DeliveryStopped:
+            return
         except ProtocolError:
             await self._deny("invalid_frame", 4400)
         except GatewayDenied as exc:
@@ -151,8 +200,13 @@ class DocumentSocket(AsyncWebsocketConsumer):
             await self._deny("temporarily_unavailable", 4503)
 
     async def _hello(self, frame: dict[str, object]) -> None:
+        with self.runtime.sync_slot():
+            await self._sync_baseline(frame)
+
+    async def _sync_baseline(self, frame: dict[str, object]) -> None:
         self._syncing = True
-        self._deadline = asyncio.get_running_loop().time() + 300
+        self._sync_total = asyncio.get_running_loop().time() + 300
+        self._progress()
         peer = self.scope.get("client")
         ip = peer[0] if peer is not None else "unknown"
         data = await self.runtime.database(
@@ -160,6 +214,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
         )
         if data.access.user_id != self._access.user_id:
             raise GatewayDenied("permission_denied")
+        self._record_access(data.access)
         self._identity = data.identity
         self._can_edit = data.progress.can_edit
         self._watermark = data.progress.high_water
@@ -205,6 +260,9 @@ class DocumentSocket(AsyncWebsocketConsumer):
         self._syncing = False
         self._deadline = asyncio.get_running_loop().time() + READY_LIMIT
 
+    def _progress(self) -> None:
+        self._deadline = min(asyncio.get_running_loop().time() + 30, self._sync_total)
+
     async def _snapshot(self, data: Bootstrap) -> None:
         sync_id = str(self._sync_id)
         index = 0
@@ -216,6 +274,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
                 {"type": "snapshot_chunk", "syncId": sync_id, "chunkIndex": index, "textB64": text}
             )
             index += 1
+            self._progress()
         for offset in range(0, len(data.runs), 256):
             if asyncio.get_running_loop().time() - self._last_access >= 2:
                 await self._check_access()
@@ -228,6 +287,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
                 }
             )
             index += 1
+            self._progress()
         await self._send(
             {
                 "type": "snapshot_end",
@@ -250,8 +310,8 @@ class DocumentSocket(AsyncWebsocketConsumer):
         self._record_access(allowed)
         return allowed
 
-    async def _page(self, high_water: int | None) -> bool:
-        allowed, target, events = await self.runtime.database(
+    async def _page(self, high_water: int) -> None:
+        allowed, events = await self.runtime.database(
             read_events,
             self._session_key,
             self._document_id,
@@ -261,26 +321,44 @@ class DocumentSocket(AsyncWebsocketConsumer):
         )
         self._record_access(allowed)
         for event in events:
-            if self._closing:
-                raise GatewayDenied("temporarily_unavailable")
             await self._send(event)
             self._cursor = cast(int, event["seq"])
-            own = cast(dict[str, object] | None, event.get("ownReceipt"))
-            if own is not None and self._unresolved == (
-                own["opId"],
-                own["submissionSeq"],
-                event["op"],
-            ):
-                self._unresolved = None
-        return self._cursor < target
+            self._progress()
 
-    async def _catch_up(self) -> None:
-        if self._tail_lock.locked():
-            return
-        async with self._tail_lock:
-            for _ in range(CATCH_UP_TURN):
-                if not await self._page(None):
-                    break
+    async def verify_delivery(self, *, force: bool = False) -> bool:
+        if not self.live:
+            return False
+        if not force and asyncio.get_running_loop().time() - self._last_access < 2:
+            return True
+        try:
+            await self._check_access()
+        except GatewayDenied as exc:
+            await self._deny(str(exc))
+            return False
+        except (DatabaseError, GatewayBusy, TimeoutError):
+            if not self._delivery_fresh():
+                await self._deny("temporarily_unavailable", 4503)
+            return False
+        return self.live
+
+    async def delivery_error(self, reason: str) -> None:
+        await self._deny(reason, 4409)
+
+    def offer_committed(self, event: CommittedEvent) -> bool:
+        if not self.live or self._writer is None or event.seq != self._cursor + 1:
+            return False
+        frame = event.frame(self._identity.client_id if self._identity is not None else None)
+        if not self._writer.offer(encode_frame(frame, "server"), guarded=True):
+            return False
+        self._cursor = event.seq
+        own = cast(dict[str, object] | None, frame.get("ownReceipt"))
+        if own is not None and self._unresolved == (
+            own["opId"],
+            own["submissionSeq"],
+            event.operation,
+        ):
+            self._unresolved = None
+        return True
 
     async def _submit(self, frame: dict[str, object]) -> None:
         if not self._can_edit or self._identity is None:
@@ -313,7 +391,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
         if result["status"] in {"committed", "duplicate"}:
             if cast(int, result["seq"]) <= self._cursor:
                 self._unresolved = None
-            await self._catch_up()
+            self.runtime.fanout.mark(self._document_id)
 
     async def _tick(self) -> None:
         while not self._closing:
@@ -330,9 +408,7 @@ class DocumentSocket(AsyncWebsocketConsumer):
                     self._nonce = uuid4().hex
                     self._next_ping = now + PONG_LIMIT
                     await self._send({"type": "ping", "nonce": self._nonce})
-                if self._ready:
-                    await self._catch_up()
-                elif now - self._last_access >= 2:
+                if now - self._last_access >= 2:
                     await self._check_access()
             except GatewayDenied as exc:
                 await self._deny(str(exc))
