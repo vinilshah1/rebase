@@ -21,6 +21,7 @@ if not apps.is_installed("editing"):
 from accounts.models import User, Workspace  # noqa: E402
 from documents.models import Document, DocumentPermission  # noqa: E402
 from editing.models import DocumentBunch, DocumentOperation, EditingClient  # noqa: E402
+from editing.receipts import PreparedOperation  # noqa: E402
 from sequencing import commit  # noqa: E402
 from sequencing.commit import CommitResult, GuardedEdits, VerifiedSubmission  # noqa: E402
 from sequencing.leases import acquire_shard  # noqa: E402
@@ -527,7 +528,7 @@ def test_ambiguous_commit_returns_retry_then_exact_receipt(case: Case) -> None:
         worker: UUID,
         room: commit._Room,  # pyright: ignore[reportPrivateUsage]
         request: VerifiedSubmission,
-        operation: commit._Operation | None,  # pyright: ignore[reportPrivateUsage]
+        operation: PreparedOperation | None,
     ) -> CommitResult:
         assert real_commit(worker, room, request, operation).status == "committed"
         raise OperationalError("Injected connection loss after COMMIT")

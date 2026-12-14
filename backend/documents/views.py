@@ -21,7 +21,7 @@ from core.http import client_ip, rate_error
 from sequencing.shards import shard_for
 
 from .access import invalidate_on_commit, record_access_change
-from .api import WorkspaceAPIView, invalid_request, signed_in
+from .api import CSRF_HEADER, WorkspaceAPIView, invalid_request, signed_in
 from .models import Document, DocumentPermission, Folder
 from .serializers import (
     CanonicalUUIDField,
@@ -60,13 +60,6 @@ PAGE_PARAMETERS = [
         {"type": "integer", "minimum": 1, "maximum": MAX_PAGE_SIZE, "default": DEFAULT_PAGE_SIZE},
     ),
 ]
-CSRF_HEADER = OpenApiParameter(
-    "X-CSRFToken",
-    str,
-    location=OpenApiParameter.HEADER,
-    required=True,
-    description="Token from GET /api/v1/auth/csrf. Refresh it after login or signup.",
-)
 READ_ERRORS = {401: ErrorSerializer, 503: ErrorSerializer}
 WRITE_ERRORS = {**READ_ERRORS, 400: ErrorSerializer, 403: ErrorSerializer}
 

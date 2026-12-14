@@ -22,6 +22,12 @@ def https_hostname(value: str) -> str:
 
 
 SECRET_KEY = os.environ["REBASE_SECRET_KEY"]
+EDITING_SIGNING_KEY = os.environ["REBASE_EDITING_SIGNING_KEY"]
+EDITING_SIGNING_KEY_FALLBACKS = [
+    key for key in os.environ.get("REBASE_EDITING_SIGNING_KEY_FALLBACKS", "").split(",") if key
+]
+if len(EDITING_SIGNING_KEY) < 32 or EDITING_SIGNING_KEY == SECRET_KEY:
+    raise ImproperlyConfigured("Editing identity signing requires a separate 32-character key")
 DEBUG = False
 PUBLIC_ORIGIN = os.environ["REBASE_PUBLIC_ORIGIN"]
 TURNSTILE_HOSTNAME = https_hostname(PUBLIC_ORIGIN)

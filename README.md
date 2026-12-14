@@ -97,6 +97,7 @@ export REBASE_TEST_VALKEY_PORT=$(docker port "$REBASE_NAME-valkey" 6379/tcp | cu
 export REBASE_TEST_VALKEY_CA="$REBASE_RUN/valkey.crt"
 export REBASE_VALKEY_URL="rediss://rebase:$REBASE_VALKEY_PASSWORD@127.0.0.1:$REBASE_TEST_VALKEY_PORT/0?ssl_ca_certs=$REBASE_TEST_VALKEY_CA&ssl_check_hostname=True"
 export REBASE_SECRET_KEY=$(openssl rand -hex 48) REBASE_PUBLIC_ORIGIN=https://localhost
+export REBASE_EDITING_SIGNING_KEY=$(openssl rand -hex 32)
 export DJANGO_SETTINGS_MODULE=core.production
 ```
 
@@ -129,7 +130,7 @@ docker rm -f "$REBASE_NAME-pg" "$REBASE_NAME-valkey"
 rm -- "$REBASE_RUN/valkey.conf" "$REBASE_RUN/valkey.key" "$REBASE_RUN/valkey.crt"
 rmdir -- "$REBASE_RUN"
 unset POSTGRES_PASSWORD REBASE_DB_PASSWORD REBASE_VALKEY_PASSWORD REBASE_VALKEY_URL REBASE_SECRET_KEY
-unset DJANGO_SETTINGS_MODULE
+unset DJANGO_SETTINGS_MODULE REBASE_EDITING_SIGNING_KEY
 ```
 
 ## Accounts API and private administration
@@ -197,13 +198,24 @@ DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q editing/test_du
 
 The internal sequencer helper uses a PostgreSQL shard lease to fence each edit. It locks the document and the registered editing client, then commits the operation and receipt, any new bunch ownership, and both watermarks in one transaction. The caller receives a commit result only after PostgreSQL confirms it. An interrupted or uncertain edit discards the in-memory room so it can be recovered from durable state.
 
-The guarded path currently accepts seeded, verified identities and room baselines. Tasks 6, 7 and 10 provide identity registration, durable room recovery and authenticated public submission.
+The guarded path accepts verified identities and room baselines. Tasks 7 and 10 provide durable room recovery and authenticated public submission.
 
 Run its transaction, process-crash and cancellation tests with the disposable production services. The tests terminate a test-owned PostgreSQL connection and short-lived sequencer subprocesses to verify rollback and recovery.
 
 ```sh
 cd backend
 DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q sequencing/test_guarded_commit.py
+```
+
+## Editing identity and explicit close
+
+Set `REBASE_EDITING_SIGNING_KEY` to a separate random key shared by the API and gateways. Keep it stable across restarts. When rotating the key, list previous editing signing keys in `REBASE_EDITING_SIGNING_KEY_FALLBACKS` as comma-separated values for the seven-day credential lifetime. The first accepted edit registers the tab's editing identity with a hash of its credential.
+
+Call `POST /api/v1/documents/{documentId}/editing-clients/{clientId}/close` with `{"resumeSecret":"…"}`, the authenticated session cookie and the CSRF token. A successful close returns 204, including an idempotent repeat. Closing before the first edit records the identity as closed so a delayed submit cannot register it. A closed identity with current read access can still recover its exact receipt.
+
+```sh
+cd backend
+DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q editing/test_identity.py
 ```
 
 ## Quality checks

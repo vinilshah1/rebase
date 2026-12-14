@@ -9,6 +9,7 @@ from django.http.response import HttpResponseBase
 from django.utils.cache import add_never_cache_headers
 from django.utils.decorators import method_decorator
 from django.views.decorators.csrf import csrf_protect
+from drf_spectacular.utils import OpenApiParameter
 from rest_framework.authentication import SessionAuthentication
 from rest_framework.exceptions import ParseError, UnsupportedMediaType, ValidationError
 from rest_framework.parsers import BaseParser
@@ -20,6 +21,14 @@ from rest_framework.views import APIView
 
 from accounts.models import User
 from core.http import ApiError, BodyStream, error, read_json_object
+
+CSRF_HEADER = OpenApiParameter(
+    "X-CSRFToken",
+    str,
+    location=OpenApiParameter.HEADER,
+    required=True,
+    description="Token from GET /api/v1/auth/csrf. Refresh it after login or signup.",
+)
 
 
 def invalid_request() -> ApiError:

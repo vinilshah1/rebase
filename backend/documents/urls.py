@@ -1,5 +1,7 @@
 from django.urls import path
 
+from editing.views import EditingClientClose
+
 from . import views
 
 urlpatterns = [
@@ -12,6 +14,10 @@ urlpatterns = [
     path("documents/<uuid:document_id>/permissions", views.PermissionList.as_view()),
     path(
         "documents/<uuid:document_id>/permissions/<uuid:user_id>", views.PermissionDetail.as_view()
+    ),
+    path(
+        "documents/<uuid:document_id>/editing-clients/<uuid:client_id>/close",
+        EditingClientClose.as_view(),
     ),
     path("users/lookup", views.UserLookup.as_view()),
 ]

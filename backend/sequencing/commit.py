@@ -1,4 +1,4 @@
-"""Guarded editing for verified, already registered identities.
+"""Guarded editing and first acceptance for verified identities.
 
 The gateway and durable room loader call this service in later tasks. The
 current transport does not dispatch public submissions.
@@ -7,20 +7,21 @@ current transport does not dispatch public submissions.
 import asyncio
 from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
-from copy import deepcopy
 from dataclasses import dataclass, field
-from hmac import compare_digest
 from typing import Literal
 from uuid import UUID
 
 from django.db import DatabaseError, connection, transaction
-from django.db.models import DateTimeField, Func, Q
+from django.db.models import DateTimeField, Func
 
-from accounts.models import User, Workspace
-from documents.models import Document, DocumentPermission, GrantRole
+from documents.models import Document
+from editing.identity import EditingAccessDenied
 from editing.models import DocumentBunch, DocumentOperation, EditingClient
+from editing.permissions import document_role
+from editing.receipts import PreparedOperation, find_receipt, matches_receipt
+from editing.sessions import bound_client
 from sync.id_list import IdListError, SavedRun
-from sync.protocol import BOUNDS, Operation, ProtocolError, decode_operation, operation_storage
+from sync.protocol import BOUNDS
 
 from .leases import lock_lease
 from .room import RoomState
@@ -63,24 +64,6 @@ class CommitResult:
     discard_room: bool = field(default=False, repr=False, compare=False)
 
 
-@dataclass(frozen=True)
-class _Operation:
-    wire: Operation
-    kind: str
-    metadata: dict[str, object]
-    content: bytes | None
-
-    @classmethod
-    def prepare(cls, value: object) -> "_Operation | None":
-        try:
-            # Copy only the bounded wire operation before giving it to the thread.
-            wire = deepcopy(decode_operation(value))
-            kind, metadata, content = operation_storage(wire)
-        except ProtocolError:
-            return None
-        return cls(wire, kind, metadata, content)
-
-
 @dataclass
 class _Room:
     epoch: int
@@ -93,32 +76,16 @@ class _StaleRoom(RuntimeError):
 
 
 def _can_edit(document: Document, user_id: UUID) -> bool:
-    if not User.objects.filter(pk=user_id, is_active=True).exists():
-        return False
-    return (
-        Workspace.objects.filter(pk=document.workspace_id, owner_id=user_id).exists()
-        or DocumentPermission.objects.filter(
-            document=document, user_id=user_id, role=GrantRole.EDITOR
-        ).exists()
-    )
+    return document_role(document, user_id) in {"owner", "editor"}
 
 
 def _check_receipt(
-    client: EditingClient, submission: VerifiedSubmission, operation: _Operation
+    client: EditingClient, submission: VerifiedSubmission, operation: PreparedOperation
 ) -> CommitResult | None:
     ordinal = submission.submission_seq
-    operations = DocumentOperation.objects.filter(
-        document_id=client.document_id, editing_client=client
-    )
-    receipt = operations.filter(Q(op_id=submission.op_id) | Q(submission_seq=ordinal)).first()
+    receipt = find_receipt(client, submission.op_id, ordinal)
     if receipt is not None:
-        if (
-            receipt.op_id == submission.op_id
-            and receipt.submission_seq == ordinal
-            and receipt.op_type == operation.kind
-            and receipt.payload == operation.metadata
-            and receipt.content_utf16 == operation.content
-        ):
+        if matches_receipt(receipt, submission.op_id, ordinal, operation):
             return CommitResult("duplicate", seq=receipt.seq)
         return CommitResult("identity_conflict")
     expected = client.last_submission_seq + 1
@@ -130,7 +97,10 @@ def _check_receipt(
 
 
 def _commit(
-    worker_id: UUID, room: _Room, submission: VerifiedSubmission, operation: _Operation | None
+    worker_id: UUID,
+    room: _Room,
+    submission: VerifiedSubmission,
+    operation: PreparedOperation | None,
 ) -> CommitResult:
     shard = shard_for(submission.document_id)
     with transaction.atomic(durable=True):
@@ -161,16 +131,17 @@ def _commit(
         if not authorized:
             return CommitResult("permission_denied")
 
-        client = (
-            EditingClient.objects.select_for_update()
-            .filter(pk=submission.client_id, document=document, user_id=submission.user_id)
-            .first()
-        )
-        if client is None or not compare_digest(
-            client.resume_secret_hash, submission.credential_hash
-        ):
+        try:
+            client = bound_client(
+                document,
+                submission.user_id,
+                submission.client_id,
+                submission.credential_hash,
+                lock=True,
+            )
+        except EditingAccessDenied:
             return CommitResult("permission_denied")
-        if client.closed_at is not None:
+        if client is not None and client.closed_at is not None:
             return CommitResult("client_closed")
         if (
             operation is None
@@ -178,9 +149,13 @@ def _commit(
             or not 1 <= submission.submission_seq <= BOUNDS["safeInteger"]
         ):
             return CommitResult("invalid_operation")
-        prior_result = _check_receipt(client, submission, operation)
-        if prior_result is not None:
-            return prior_result
+        if client is None:
+            if submission.submission_seq != 1:
+                return CommitResult("submission_gap", expected_submission_seq=1)
+        else:
+            prior_result = _check_receipt(client, submission, operation)
+            if prior_result is not None:
+                return prior_result
         if old_seq == BOUNDS["safeInteger"]:
             return CommitResult("invalid_operation")
 
@@ -196,7 +171,7 @@ def _commit(
                 ).first()
                 if ownership is None:
                     new_bunch = bunch_id
-                elif ownership.editing_client_id != client.pk:
+                elif ownership.editing_client_id != submission.client_id:
                     return CommitResult("invalid_operation")
                 plan = room.state.prepare_insert(wire["beforeId"], new_id, operation.content)
             else:
@@ -204,6 +179,13 @@ def _commit(
         except IdListError:
             return CommitResult("invalid_operation")
 
+        if client is None:
+            client = EditingClient.objects.create(
+                id=submission.client_id,
+                document=document,
+                user_id=submission.user_id,
+                resume_secret_hash=submission.credential_hash,
+            )
         room.state.apply(plan)
         next_seq = old_seq + 1
         ordinal = submission.submission_seq
@@ -234,7 +216,10 @@ def _commit(
 
 
 def _database_edit(
-    worker_id: UUID, room: _Room, submission: VerifiedSubmission, operation: _Operation | None
+    worker_id: UUID,
+    room: _Room,
+    submission: VerifiedSubmission,
+    operation: PreparedOperation | None,
 ) -> CommitResult:
     try:
         return _commit(worker_id, room, submission, operation)
@@ -290,7 +275,7 @@ class GuardedEdits:
             return CommitResult("not_owner")
         if room.lock.locked() or self._active == EDIT_HELPERS:
             return CommitResult("overloaded")
-        operation = _Operation.prepare(submission.operation)
+        operation = PreparedOperation.prepare(submission.operation)
         async with room.lock:
             if self._closed or self._rooms.get(document_id) is not room:
                 return CommitResult("temporarily_unavailable")
