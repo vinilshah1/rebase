@@ -2,6 +2,7 @@ import { lazy, Suspense } from 'react';
 import { createRoot } from "react-dom/client";
 import { WorkspaceApp } from './workspace/WorkspaceApp';
 import '@fontsource-variable/geist';
+import '@fontsource/ibm-plex-mono/400.css';
 import "./index.css";
 
 const root = document.getElementById("root");

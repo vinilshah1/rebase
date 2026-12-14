@@ -93,6 +93,12 @@ export class DurableSyncClient {
   }
 
   get state(): DurableState { return this.current }
+  get hasInstalledBaseline(): boolean { return this.hasBaseline }
+  get editable(): boolean {
+    return this.hasBaseline && !this.disposed && !this.closingIdentity && !this.stopped
+      && this.current.canEdit && this.current.phase !== 'blocked' && this.current.phase !== 'read_only'
+      && this.current.pendingRejection === null
+  }
 
   start(): void {
     if (this.disposed || this.closingIdentity || this.socket !== null || this.reconnect !== undefined) return
@@ -101,7 +107,7 @@ export class DurableSyncClient {
   }
 
   apply(changes: readonly LocalChange[]): boolean {
-    if (!this.hasBaseline || this.disposed || this.closingIdentity) return false
+    if (!this.editable) return false
     const result = queueLocalChanges(this.current, changes, this.now())
     if (result.accepted) {
       this.update(result.state)

@@ -1,11 +1,17 @@
 """Run local browser acceptance tests with a simulated Siteverify provider."""
 
 import json
+import os
+import sys
+from pathlib import Path
 from urllib.parse import parse_qs
+from uuid import uuid4
 
 from accounts import turnstile
 from core.local_preview import application
 from django.conf import settings
+from django.db import transaction
+from django.test import Client
 
 __all__ = ["application"]
 
@@ -44,3 +50,24 @@ class FixtureSiteverify:
 
 
 turnstile.HTTPSConnection = FixtureSiteverify
+
+
+def create_accounts(destination: Path) -> None:
+    from accounts.models import User, Workspace
+
+    accounts = {}
+    with transaction.atomic():
+        for role in ("formatting", "owner", "editor", "recovery"):
+            username = f"{role}-{uuid4().hex[:10]}"
+            user = User.objects.create_user(username=username, email=f"{username}@example.test")
+            Workspace.objects.create(owner=user, name="Personal")
+            client = Client()
+            client.force_login(user)
+            cookie = client.cookies[settings.SESSION_COOKIE_NAME]
+            accounts[role] = {"username": username, "name": cookie.key, "value": cookie.value}
+        with os.fdopen(os.open(destination, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as out:
+            json.dump(accounts, out)
+
+
+if __name__ == "__main__":
+    create_accounts(Path(sys.argv[1]))

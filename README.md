@@ -151,13 +151,31 @@ uv run --locked uvicorn core.local_preview:application --host 127.0.0.1 --port 8
 
 Open `https://localhost:8044` and accept the self-signed certificate for this local origin. Run `uv run --locked python manage.py runsequencer` in a second backend terminal with the same runtime environment to enable editing. The local reviewer serves the built app, API and WebSocket gateway through one HTTPS origin.
 
-### Run the workspace browser checks
-
-Use a disposable database whose name starts with `rebase_browser_`, set `REBASE_TURNSTILE_SECRET_KEY=browser-fixture-key`, and build the frontend with `VITE_TURNSTILE_SITE_KEY=browser-fixture-sitekey`. In the preview command above, replace `core.local_preview:application` with `--app-dir ../scripts browser_fixture:application` and add `PYTHONPATH="$PWD"` before `uv run`. The fixture responds at the provider boundary and Django still checks the challenge response and redeems the token. For these tests, the browser also supplies a fixture widget.
+For a disposable local review without Turnstile keys, create an account directly in the local database. Run this once from `backend/` after migrating, then sign in as `reviewer` with the password you entered.
 
 ```sh
+uv run --locked python manage.py shell -c '
+from getpass import getpass
+from accounts.models import User, Workspace
+from django.db import transaction
+
+password = getpass("Local reviewer password: ")
+with transaction.atomic():
+    user = User.objects.create_user(username="reviewer", email="reviewer@example.test", password=password)
+    Workspace.objects.create(owner=user, name="Personal")
+'
+```
+
+### Run the workspace browser checks
+
+Use a disposable database whose name starts with `rebase_browser_`, set `REBASE_TURNSTILE_SECRET_KEY=browser-fixture-key`, and build the frontend with `VITE_TURNSTILE_SITE_KEY=browser-fixture-sitekey`. In the preview command above, replace `core.local_preview:application` with `--app-dir ../scripts browser_fixture:application` and add `PYTHONPATH="$PWD"` before `uv run`. Start the sequencer in a second terminal with the same database settings. The browser and Siteverify use fixture responses. Django still checks the challenge response and redeems the token. Restart the fixture server between suite runs so each suite has a fresh signup rate-limit window.
+
+```sh
+REBASE_BROWSER_ACCOUNTS_FILE=$(mktemp -d)/accounts.json
+(cd backend && PYTHONPATH="$PWD" uv run --locked python ../scripts/browser_fixture.py "$REBASE_BROWSER_ACCOUNTS_FILE")
 docker run --rm --init --network host --ipc=host --user "$(id -u):$(id -g)" \
-  -e HOME=/tmp -v "$PWD/frontend:/work" -w /work \
+  -e HOME=/tmp -e REBASE_BROWSER_ACCOUNTS=/run/rebase-test-accounts.json \
+  -v "$PWD/frontend:/work" -v "$REBASE_BROWSER_ACCOUNTS_FILE:/run/rebase-test-accounts.json:ro" -w /work \
   mcr.microsoft.com/playwright:v1.66.0-noble npm run test:browser
 ```
 

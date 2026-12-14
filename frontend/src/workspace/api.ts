@@ -8,6 +8,7 @@ export type DocumentDetail = Schemas['DocumentDetail']
 export type WorkspaceTree = Schemas['WorkspaceTree']
 export type SharedDocument = Schemas['SharedListItem']
 export type GrantRole = Schemas['GrantRole']
+export type Grant = Schemas['GrantListItem']
 
 export interface Account {
   id: string
@@ -79,8 +80,8 @@ export const workspaceApi = {
   createFolder: (body: Schemas['FolderCreate']) => write<Folder>('POST', '/folders', body),
   updateFolder: (id: string, body: Schemas['PatchedFolderPatch']) => write<Folder>('PATCH', folderPath(id), body),
   deleteFolder: (id: string) => write<void>('DELETE', folderPath(id)),
-  grants: (id: string, cursor?: string | null) => (
-    get<Schemas['GrantList']>(`${documentPath(id)}/permissions${paging(cursor)}`)
+  grants: (id: string, cursor?: string | null, signal?: AbortSignal) => (
+    get<Schemas['GrantList']>(`${documentPath(id)}/permissions${paging(cursor)}`, { signal })
   ),
   user: (username: string) => get<Schemas['UserLookup']>(`/users/lookup?username=${encodeURIComponent(username)}`),
   setGrant: (id: string, userId: string, role: GrantRole) => (

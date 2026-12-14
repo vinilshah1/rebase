@@ -1,6 +1,20 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Page, type WebSocketRoute } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
 
 const password = 'Pomegranate-waterfall-83!'
+type BrowserAccount = { username: string; name: string; value: string }
+
+async function useAccount(page: Page, role: 'formatting' | 'owner' | 'editor' | 'recovery') {
+  const path = process.env.REBASE_BROWSER_ACCOUNTS
+  if (!path) throw new Error('Create browser fixture sessions as described in the README.')
+  const accounts = JSON.parse(await readFile(path, 'utf8')) as Record<typeof role, BrowserAccount>
+  const { username, name, value } = accounts[role]
+  const url = process.env.REBASE_BROWSER_ORIGIN ?? 'https://localhost:8044'
+  await page.context().addCookies([{ name, value, url, secure: true, httpOnly: true, sameSite: 'Lax' }])
+  await page.goto('/')
+  await expect(page.getByRole('heading', { name: 'Your documents', exact: true, level: 1 })).toBeVisible()
+  return username
+}
 
 async function challenge(page: Page, accepted = true) {
   await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit', route => route.fulfill({
@@ -52,6 +66,13 @@ async function signup(page: Page, options: { testRejected?: boolean } = {}) {
 }
 
 const dialog = (page: Page, name: string) => page.getByRole('dialog', { name, exact: true })
+const editor = (page: Page) => page.getByRole('textbox', { name: 'Markdown editor' })
+const filename = (page: Page, title: string) => page.locator('.rb-document-header').getByText(title, { exact: true })
+
+async function more(page: Page, action: string) {
+  await page.getByRole('button', { name: 'More document actions' }).click()
+  await page.getByRole('button', { name: action, exact: true }).click()
+}
 
 async function createFolder(page: Page, name: string) {
   await page.getByRole('button', { name: 'New folder', exact: true }).click()
@@ -74,7 +95,8 @@ async function createDocument(page: Page, title: string, folder?: string) {
   const form = dialog(page, 'New document')
   await form.getByLabel('Filename').fill(title)
   await form.getByRole('button', { name: 'Create document' }).click()
-  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible()
+  await expect(filename(page, title)).toBeVisible()
+  await expect(editor(page)).toBeVisible()
   return new URL(page.url()).pathname.split('/').at(-1)!
 }
 
@@ -105,12 +127,12 @@ test('creates, renames, moves, searches and deletes workspace items', async ({ p
   await expect(initial).toHaveAttribute('aria-level', '2')
   await actions(page, 'Draft.md', 'Rename')
   const rename = dialog(page, 'Rename document')
-  const filename = rename.getByLabel('Filename')
-  await expect(filename).toBeFocused()
-  expect(await filename.evaluate((element: HTMLInputElement) => element.selectionEnd)).toBe(5)
-  await filename.fill('Protocol.md')
+  const nameField = rename.getByLabel('Filename')
+  await expect(nameField).toBeFocused()
+  expect(await nameField.evaluate((element: HTMLInputElement) => element.selectionEnd)).toBe(5)
+  await nameField.fill('Protocol.md')
   await rename.getByRole('button', { name: 'Save name' }).click()
-  await expect(page.getByRole('heading', { name: 'Protocol.md' })).toBeVisible()
+  await expect(filename(page, 'Protocol.md')).toBeVisible()
 
   await actions(page, 'Protocol.md', 'Move')
   const move = dialog(page, 'Move document')
@@ -125,7 +147,7 @@ test('creates, renames, moves, searches and deletes workspace items', async ({ p
   await query.fill('protocol')
   await expect(search.getByRole('option')).toContainText('Research')
   await query.press('Enter')
-  await expect(page.getByRole('heading', { name: 'Protocol.md' })).toBeVisible()
+  await expect(filename(page, 'Protocol.md')).toBeVisible()
 
   await actions(page, 'Research', 'Delete')
   const deleteFolder = dialog(page, 'Delete folder')
@@ -161,11 +183,147 @@ test('shows a shared document without revealing its private folder', async ({ pa
     await guest.reload()
     const shared = guest.getByRole('region', { name: 'Shared with me' })
     await shared.getByRole('button', { name: new RegExp(`Shared.md.*${owner}.*viewer`) }).click()
-    await expect(guest.getByRole('heading', { name: 'Shared.md' })).toBeVisible()
+    await expect(filename(guest, 'Shared.md')).toBeVisible()
     await expect(guest.getByText('View only', { exact: true })).toBeVisible()
     await expect(guest.getByText('Private research', { exact: true })).toHaveCount(0)
     await expect(guest.getByRole('button', { name: 'Actions for Shared.md' })).toHaveCount(0)
   } finally {
     await guestContext.close()
   }
+})
+
+test('keeps one editor through source mode, preserves Markdown and rejects an oversized paste', async ({ page }) => {
+  await useAccount(page, 'formatting')
+  await createDocument(page, 'Writing.md')
+  await expect(editor(page)).toHaveAttribute('contenteditable', 'true')
+  const content = '# Notes\n\n*Keep markers* 🌿\n<b data-review="literal">Raw HTML</b>'
+  await page.keyboard.insertText(content)
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible()
+  await expect(page.locator('.rb-md-h1')).toContainText('# Notes')
+  await expect(page.locator('b[data-review="literal"]')).toHaveCount(0)
+  const originalEditor = await editor(page).elementHandle()
+  await more(page, 'View source')
+  await expect(page.locator('.rb-editor-source')).toBeVisible()
+  expect(await editor(page).evaluate((node, original) => node === original, originalEditor)).toBe(true)
+  await expect(page.locator('.rb-md-h1')).toHaveCount(0)
+  await more(page, 'View live Markdown')
+  await expect(page.locator('.rb-md-h1')).toBeVisible()
+  await editor(page).focus()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.insertText('z'.repeat(20_001))
+  await expect(page.getByText('That edit could not be applied. Your draft is still available.')).toBeVisible()
+  expect(await editor(page).locator('.cm-line').evaluateAll(lines => lines.map(line => line.textContent).join('\n'))).toBe(content)
+
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+  await more(page, 'Copy Markdown')
+  await expect(page.getByText('Copied', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(content)
+  await page.evaluate(() => {
+    Object.defineProperty(navigator.clipboard, 'writeText', {
+      value: () => Promise.reject(new DOMException('Clipboard access denied', 'NotAllowedError')),
+    })
+  })
+  await more(page, 'Copy Markdown')
+  await expect(page.getByText('Could not copy. Select and copy the Markdown, or download a copy.')).toBeVisible()
+})
+
+test('shares live edits and presence, then applies downgrade and revoked access', async ({ page, browser }) => {
+  await useAccount(page, 'owner')
+  await createDocument(page, 'Collaboration.md')
+  const origin = new URL(page.url()).origin
+  const peerContext = await browser.newContext({ baseURL: origin, ignoreHTTPSErrors: true })
+  try {
+    const peer = await peerContext.newPage()
+    const username = await useAccount(peer, 'editor')
+    let blockSubmissions = false
+    await peer.routeWebSocket(url => url.pathname.startsWith('/ws/v2/documents/'), socket => {
+      const toServer = socket.connectToServer()
+      socket.onMessage(data => {
+        if (typeof data === 'string' && JSON.parse(data).type === 'submit' && blockSubmissions) return
+        toServer.send(data)
+      })
+    })
+    await page.getByRole('button', { name: 'Share', exact: true }).click()
+    const sharing = dialog(page, 'Share Collaboration.md')
+    await sharing.getByLabel('Username').fill(username)
+    await sharing.getByLabel('Access', { exact: true }).selectOption('editor')
+    await sharing.getByRole('button', { name: 'Share', exact: true }).click()
+    await expect(sharing.getByText('Access updated.')).toBeVisible()
+    await sharing.getByRole('button', { name: 'Close dialog' }).click()
+    await peer.reload()
+    await peer.getByRole('region', { name: 'Shared with me' }).getByRole('button', { name: /Collaboration\.md/ }).click()
+    await expect(editor(peer)).toHaveAttribute('contenteditable', 'true')
+    await editor(page).focus()
+    await page.keyboard.insertText('Shared note')
+    await expect(editor(peer)).toContainText('Shared note')
+    await editor(peer).focus()
+    await peer.keyboard.press('Control+End')
+    await peer.keyboard.insertText(' and reply')
+    await expect(editor(page)).toContainText('Shared note and reply')
+    await expect(page.getByRole('button', { name: '1 person in the document' })).toBeVisible()
+
+    blockSubmissions = true
+    await editor(peer).focus()
+    await peer.keyboard.press('Control+End')
+    await peer.keyboard.insertText(' and a private draft')
+    await expect(peer.getByText('Saving changes', { exact: true })).toBeVisible()
+
+    await page.getByRole('button', { name: 'Share', exact: true }).click()
+    await sharing.getByLabel(`Role for ${username}`).selectOption('viewer')
+    await expect(peer.getByText('View only', { exact: true })).toBeVisible()
+    await expect(editor(peer)).toHaveAttribute('contenteditable', 'false')
+    await expect(editor(peer)).toContainText('and a private draft')
+    await expect(editor(page)).not.toContainText('private draft')
+    await sharing.getByRole('button', { name: `Remove access for ${username}` }).click()
+    await expect(peer.getByText('Access removed', { exact: true })).toBeVisible()
+    const exportEvent = peer.waitForEvent('download')
+    await peer.getByRole('button', { name: 'Download local draft', exact: true }).click()
+    const exported = await (await exportEvent).createReadStream()
+    const chunks: Buffer[] = []
+    for await (const chunk of exported) chunks.push(Buffer.from(chunk))
+    expect(Buffer.concat(chunks).toString('utf8')).toBe('Shared note and reply and a private draft')
+    await expect(editor(peer)).toHaveAttribute('contenteditable', 'false')
+  } finally {
+    await peerContext.close()
+  }
+})
+
+test('exports a pending draft and recovers it after losing the socket in the same tab', async ({ page }) => {
+  await useAccount(page, 'recovery')
+  let blockSubmissions = true
+  let activeSocket: WebSocketRoute | undefined
+  await page.routeWebSocket(url => url.pathname.startsWith('/ws/v2/documents/'), socket => {
+    activeSocket = socket
+    const toServer = socket.connectToServer()
+    socket.onMessage(data => {
+      if (typeof data === 'string' && JSON.parse(data).type === 'submit' && blockSubmissions) return
+      toServer.send(data)
+    })
+  })
+  await createDocument(page, 'Draft.md')
+  await expect(editor(page)).toHaveAttribute('contenteditable', 'true')
+  await page.keyboard.insertText('Keep this draft')
+  await expect(page.getByText('Saving changes', { exact: true })).toBeVisible()
+  expect(await page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true)
+
+  const download = page.waitForEvent('download')
+  await more(page, 'Download Markdown')
+  const file = await download
+  expect(file.suggestedFilename()).toBe('Draft.md')
+  const stream = await file.createReadStream()
+  const data: Buffer[] = []
+  for await (const chunk of stream) data.push(Buffer.from(chunk))
+  expect(Buffer.concat(data).toString('utf8')).toBe('Keep this draft')
+  await expect(page.getByText(/The copy includes unsaved edits/)).toBeVisible()
+
+  expect(activeSocket).toBeDefined()
+  blockSubmissions = false
+  await activeSocket!.close({ code: 1013, reason: 'Simulated disconnect' })
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible()
+  await expect(editor(page)).toContainText('Keep this draft')
+  expect(await page.evaluate(() => window.dispatchEvent(new Event('beforeunload', { cancelable: true })))).toBe(true)
+  await page.reload()
+  // A fresh tab needs a new editing identity. The shared test IP can exhaust its
+  // bucket, so allow one 12-second refill plus the reconnect delay.
+  await expect(editor(page)).toContainText('Keep this draft', { timeout: 20_000 })
 })

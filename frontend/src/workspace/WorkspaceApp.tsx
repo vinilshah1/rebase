@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, errorMessage, workspaceApi, type Account, type DocumentDetail, type SharedDocument, type WorkspaceTree } from './api'
 import { AuthScreen } from './AuthScreen'
 import { BrandMark, Icon, OnboardingLines } from './Brand'
@@ -9,6 +9,9 @@ import { folderPath, nodesIn, type NodeEntry } from './tree'
 
 const DOCUMENT_PATH = /^\/documents\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/
 const routeDocument = () => DOCUMENT_PATH.exec(location.pathname)?.[1] ?? null
+const documentUrl = (id: string | null) => id ? `/documents/${id}` : '/'
+const confirmLeavingDraft = () => window.confirm('Leave this document with unsaved changes? Download a local draft first to keep a copy.')
+const WritingPanel = lazy(() => import('../editor/WritingPanel').then(module => ({ default: module.WritingPanel })))
 
 function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => void }) {
   const [tree, setTree] = useState<WorkspaceTree | null>(null)
@@ -16,6 +19,10 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   const [nextShared, setNextShared] = useState<string | null>(null)
   const [sharedBusy, setSharedBusy] = useState(false)
   const [selected, setSelected] = useState<string | null>(routeDocument)
+  const selectedRef = useRef(selected)
+  const dirtyRef = useRef(false)
+  const [tools, setTools] = useState<HTMLDivElement | null>(null)
+  const recordDirty = useCallback((dirty: boolean) => { dirtyRef.current = dirty }, [])
   const [activeFolder, setActiveFolder] = useState<string | null>(null)
   const [detail, setDetail] = useState<{ id: string; document?: DocumentDetail; error?: string } | null>(null)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
@@ -57,13 +64,24 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
     void workspaceApi.document(selected, controller.signal).then(document => {
       if (!controller.signal.aborted) setDetail({ id: selected, document })
     }).catch(error => {
-      if (!controller.signal.aborted) setDetail({ id: selected, error: errorMessage(error) })
+      if (!controller.signal.aborted) setDetail(previous => ({
+        id: selected, document: previous?.id === selected ? previous.document : undefined, error: errorMessage(error),
+      }))
     })
     return () => controller.abort()
   }, [selected, revision])
 
   useEffect(() => {
-    function fromHistory() { setSelected(routeDocument()); setActiveFolder(null) }
+    function fromHistory() {
+      const id = routeDocument()
+      if (id !== selectedRef.current && dirtyRef.current && !confirmLeavingDraft()) {
+        history.pushState(null, '', documentUrl(selectedRef.current))
+        return
+      }
+      selectedRef.current = id
+      setSelected(id)
+      setActiveFolder(null)
+    }
     function search(event: KeyboardEvent) {
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
@@ -89,14 +107,19 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   }
 
   function showDocument(id: string | null) {
-    if (id !== selected) history.pushState(null, '', id ? `/documents/${id}` : '/')
+    if (id !== selectedRef.current) {
+      if (dirtyRef.current && !confirmLeavingDraft()) return false
+      history.pushState(null, '', documentUrl(id))
+      selectedRef.current = id
+    }
     setSelected(id)
     setActiveFolder(null)
     setDrawer(false)
+    return true
   }
 
   function showFolder(id: string) {
-    showDocument(null)
+    if (!showDocument(null)) return
     setActiveFolder(id)
     setExpanded(before => new Set([...before, ...folderPath(folders, id).map(folder => folder.id)]))
   }
@@ -110,7 +133,7 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   }
 
   async function signOut() {
-    if (signingOut) return
+    if (signingOut || (dirtyRef.current && !confirmLeavingDraft())) return
     setSigningOut(true)
     try {
       await workspaceApi.signOut()
@@ -142,7 +165,6 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
 
   const current = detail?.id === selected ? detail.document : undefined
   const currentError = detail?.id === selected ? detail.error : undefined
-  const owned = Boolean(current && 'folderId' in current)
   const selectedNode = nodes.find(node => node.id === selected)
   const sharedNode = shared.find(node => node.id === selected)
   const parent = current && 'folderId' in current ? current.folderId : null
@@ -196,14 +218,17 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
           {activePath.map(folder => <span key={folder.id}><button type="button" onClick={() => showFolder(folder.id)}>{folder.name}</button> / </span>)}
           <span title={filename ?? focusedFolder?.name}>{filename ?? focusedFolder?.name ?? 'Your documents'}</span>
         </div>
-        {current && !owned && <span className="rb-access-role">{current.role === 'viewer' ? 'View only' : 'Editor'}</span>}
+        <div ref={setTools} className="rb-document-tools" />
       </header>
       {failure && <div className="rb-column rb-workspace-error" role="alert">
         <p>{failure}</p><button className="rb-button" type="button" onClick={refresh}>Retry</button>
       </div>}
       <section className="rb-column rb-document-body" aria-label={filename ?? 'Workspace'}>
-        {selected ? currentError ? <div><h1>Document unavailable</h1><p>{currentError}</p></div>
-          : current ? <h1>{current.title}</h1> : <p role="status">Opening document…</p>
+        {selected ? current ? <Suspense fallback={<p role="status">Opening editor…</p>}>
+          <WritingPanel key={current.id} document={current} tools={tools} onDirty={recordDirty} />
+        </Suspense>
+          : currentError ? <div><h1>Document unavailable</h1><p>{currentError}</p></div>
+            : <p role="status">Opening document…</p>
           : !tree ? <p role="status">Opening workspace…</p>
           : focusedFolder ? <>
             <h1>{focusedFolder.name}</h1>

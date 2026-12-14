@@ -152,3 +152,75 @@
   .rb-icon-button { min-width: 2.75rem; }
   .rb-row-actions:not(:focus-within) > button:not([aria-expanded='true']) { opacity: 1; }
 }
+
+.rb-document-tools { display: flex; align-items: center; gap: .5rem; flex: none; }
+.rb-sync-status { font-size: .75rem; line-height: 1rem; color: var(--rb-secondary); white-space: nowrap; }
+.rb-people, .rb-writing-more { position: relative; }
+.rb-people-button { display: inline-flex; align-items: center; min-height: 2.25rem; padding: .25rem; gap: .125rem; border-radius: .375rem; cursor: pointer; }
+.rb-people-button:hover { background: var(--rb-hover); }
+.rb-people-button small { margin-inline-start: .25rem; }
+.rb-initials { width: 1.5rem; height: 1.5rem; border-radius: 50%; flex: none; display: inline-grid; place-items: center;
+  background: var(--rb-peer); color: var(--rb-peer-text); font-size: .625rem; font-weight: 550; }
+.rb-people-list li { display: flex; align-items: center; gap: .5rem; padding: .25rem .375rem; overflow-wrap: anywhere; }
+.rb-people-list { max-height: 60dvh; overflow-y: auto; }
+.rb-peer-lake { --rb-peer: #175e78; }
+.rb-peer-mulberry { --rb-peer: #84365d; }
+.rb-peer-pine { --rb-peer: #326248; }
+.rb-peer-ochre { --rb-peer: #78511e; }
+.rb-initials { --rb-peer-text: #fff; }
+.rb-peer-selection { background: color-mix(in srgb, var(--rb-peer) 12%, transparent); }
+@media (prefers-color-scheme: dark) {
+  .rb-peer-lake { --rb-peer: #83cadf; }
+  .rb-peer-mulberry { --rb-peer: #e6a2c2; }
+  .rb-peer-pine { --rb-peer: #9fd5b2; }
+  .rb-peer-ochre { --rb-peer: #dec38d; }
+  .rb-initials { --rb-peer-text: #151515; }
+  .rb-peer-selection { background: color-mix(in srgb, var(--rb-peer) 18%, transparent); }
+}
+.rb-peer-caret { display: inline-block; position: relative; width: 0; height: 1em; vertical-align: text-bottom; pointer-events: none; }
+.rb-peer-caret::before, .rb-peer-caret::after { position: absolute; inset-inline-start: 0; background: var(--rb-peer); content: ''; }
+.rb-peer-caret::before { inset-block: 0; width: 2px; }
+.rb-peer-caret::after { inset-block-start: 0; width: 5px; height: 3px; border-radius: 1px; }
+.rb-writing-more .rb-menu a { display: block; min-height: 2rem; padding: .375rem .5rem; border-radius: .25rem; }
+.rb-writing-more .rb-menu a:hover { background: var(--rb-hover); }
+.rb-writing-more .rb-menu-share { display: none; }
+.rb-share-note { font-size: .75rem; color: var(--rb-secondary); }
+.rb-grants { display: grid; gap: .5rem; margin: 1rem 0; padding-top: 1rem; border-top: 1px solid var(--rb-rule); }
+.rb-grants h3 { font-size: .875rem; font-weight: 550; }
+.rb-grant-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(7rem, auto) auto; gap: .5rem; align-items: center; }
+.rb-draft-notice { margin-bottom: 1.25rem; padding: .75rem 1rem; border: 1px solid var(--rb-outline); border-radius: .375rem; }
+.rb-document-body .rb-draft-notice p { margin-block: 0 .5rem; }
+.rb-draft-notice button + button { margin-inline-start: .25rem; }
+.rb-editor-feedback { font-size: .875rem; }
+.rb-editor[hidden] { display: none; }
+.rb-editor .cm-editor { background: var(--rb-canvas); color: var(--rb-text); }
+.rb-editor .cm-editor.cm-focused { outline: none; }
+.rb-editor .cm-editor:focus-within:has(.cm-content:focus-visible) { outline: 2px solid var(--rb-focus); outline-offset: 6px; }
+.rb-editor .cm-scroller { font: inherit; }
+.rb-editor .cm-content { min-height: min(70vh, 42rem); padding: 0; caret-color: var(--rb-text); }
+.rb-editor .cm-line { padding-inline: 0; }
+.rb-editor-live { font-size: 1.125rem; line-height: 1.875rem; }
+.rb-editor-source { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: .9375rem; line-height: 1.5rem; }
+.rb-editor .cm-content ::selection { background: var(--rb-selected); color: var(--rb-text); }
+.rb-md-h1 { font-size: 2.25rem; line-height: 2.75rem; font-weight: 550; letter-spacing: -.03em; }
+.rb-md-h2 { font-size: 1.5rem; line-height: 2rem; font-weight: 550; letter-spacing: -.02em; }
+.rb-md-h3 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 550; }
+.rb-md-h4, .rb-md-h5, .rb-md-h6 { font-weight: 600; }
+.rb-md-strong { font-weight: 600; }
+.rb-md-emphasis { font-style: italic; }
+.rb-md-link { text-decoration: underline; text-underline-offset: .15em; }
+.rb-md-code, .rb-md-fence { font-family: 'IBM Plex Mono', ui-monospace, monospace; background: var(--rb-inset); }
+.rb-md-code { border-radius: .1875rem; font-size: .88em; }
+.rb-editor .cm-line.rb-md-fence { padding-inline: .75rem; font-size: .9375rem; line-height: 1.5rem; }
+.rb-md-syntax { color: var(--rb-secondary); }
+.rb-editor .cm-line.rb-md-quote { border-inline-start: 2px solid var(--rb-outline); padding-inline-start: 1rem; }
+.rb-editor .cm-line.rb-md-list { padding-inline-start: 1.5rem; }
+.rb-md-rule { border-bottom: 1px solid var(--rb-rule); }
+
+@media (max-width: 767px) {
+  .rb-document-tools { gap: .125rem; }
+  .rb-header-share { display: none; }
+  .rb-writing-more .rb-menu-share { display: block; }
+  .rb-editor-live { font-size: 1.0625rem; line-height: 1.75rem; }
+  .rb-md-h1 { font-size: 1.875rem; line-height: 2.375rem; }
+}
