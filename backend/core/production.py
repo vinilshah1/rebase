@@ -36,6 +36,8 @@ INSTALLED_APPS = [
     "django.contrib.sessions",
     "django.contrib.messages",
     "django.contrib.staticfiles",
+    "rest_framework",
+    "drf_spectacular",
     "accounts",
     "documents",
     "editing",
@@ -99,6 +101,24 @@ CSRF_COOKIE_SAMESITE = "Lax"
 SESSION_COOKIE_AGE = 7 * 24 * 60 * 60
 SESSION_SAVE_EVERY_REQUEST = False
 DATA_UPLOAD_MAX_MEMORY_SIZE = 16 * 1024
+
+REST_FRAMEWORK = {"DEFAULT_SCHEMA_CLASS": "drf_spectacular.openapi.AutoSchema"}
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Rebase workspace API",
+    "VERSION": "1.0.0",
+    "DESCRIPTION": (
+        "Use a Django session and send X-CSRFToken on writes. "
+        "JSON request bodies are limited to 8 KiB. Account routes are documented in the README."
+    ),
+    "ENUM_NAME_OVERRIDES": {
+        "GrantRole": "documents.models.GrantRole",
+        "OwnerRole": ["owner"],
+    },
+    "POSTPROCESSING_HOOKS": [
+        "drf_spectacular.hooks.postprocess_schema_enums",
+        "documents.schema.require_workspace_request_objects",
+    ],
+}
 
 DATABASES = {
     "default": {

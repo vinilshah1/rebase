@@ -134,7 +134,7 @@ unset DJANGO_SETTINGS_MODULE
 
 ## Accounts API and private administration
 
-Apply the production migrations before starting the API. Set `REBASE_TURNSTILE_SECRET_KEY` externally for public signup. Configure the Turnstile widget for the public app hostname and the `signup` action. The API sends verification to Siteverify and uses the existing Valkey service to reject concurrent reuse. Signup fails closed when verification or its replay check is unavailable. [Cloudflare token validation](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)
+Django views handle the account and session endpoints. Apply the production migrations before starting the API. Set `REBASE_TURNSTILE_SECRET_KEY` externally for public signup. Configure the Turnstile widget for the public app hostname and the `signup` action. The API sends verification to Siteverify and uses the existing Valkey service to reject concurrent reuse. Signup fails closed when verification or its replay check is unavailable. [Cloudflare token validation](https://developers.cloudflare.com/turnstile/get-started/server-side-validation/)
 
 - `GET /api/v1/auth/csrf` returns `csrfToken`. Send it in `X-CSRFToken` with same-origin cookies for signup, login and logout. Obtain a fresh token after successful signup or login.
 - `POST /api/v1/auth/signup` accepts `username`, `email`, `password` and `turnstileToken`. It creates the account and personal workspace, returns 201 and establishes a session.
@@ -164,6 +164,8 @@ DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q accounts/test_a
 
 ## Workspace and sharing API
 
+Django REST Framework handles workspace, document and sharing endpoints. Requests use the same Django session cookie as the account API. Send `X-CSRFToken` with same-origin cookies for writes. For create, update and grant requests, send a UTF-8 `application/json` object of at most 8 KiB.
+
 The production API exposes the owner’s folder tree at `GET /api/v1/workspace/tree`. The response includes `workspaceId`, `folders` with `parentId`, and `documents` with `folderId`. A null parent or folder places the item at the root. Within each list the API orders names case-insensitively, then by UUID. Clients display folders before documents among siblings.
 
 - Create folders with `name` and optional `parentId`, or create documents with `title` and optional `folderId`. Use the same fields on PATCH to rename or move an item. Folder deletion requires an empty folder. Document deletion permanently removes its grants inside the same transaction.
@@ -171,10 +173,12 @@ The production API exposes the owner’s folder tree at `GET /api/v1/workspace/t
 - Shared documents and owner-only permission lists accept `limit` and `cursor` and return `items` and `nextCursor`. The default page size is 50 and the maximum is 100. Pass back the returned UUID cursor for the next page.
 - Look up eligible users by exact username at `GET /api/v1/users/lookup?username=...`. An owner can PUT an `editor` or `viewer` role or DELETE the grant at `/api/v1/documents/{id}/permissions/{userId}`.
 
-Run the workspace acceptance tests against the disposable services after applying migrations. `./scripts/check.sh` also runs the shared shard vectors in Python and TypeScript.
+The [workspace OpenAPI schema](docs/workspace-api.openapi.yaml) covers all workspace, document and sharing routes. Regenerate it after changing those routes or their payloads. Run the workspace acceptance tests against the disposable services after applying migrations.
 
 ```sh
 cd backend
+DJANGO_SETTINGS_MODULE=core.production uv run --locked python manage.py spectacular \
+  --validate --fail-on-warn --file ../docs/workspace-api.openapi.yaml
 DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q documents/test_workspace.py
 ```
 
@@ -197,7 +201,7 @@ After installing the locked dependencies, run `./scripts/check.sh` from the repo
 
 | Path | Contents |
 | --- | --- |
-| `backend/` | Django Channels ASGI application and synchronization tests |
+| `backend/` | Django HTTP API with DRF workspace views, Channels WebSockets and backend tests |
 | `frontend/` | React, TypeScript, CodeMirror and Vite client |
 | `shared/fixtures/` | Editing vectors shared across languages |
 | `docs/` | Production specification, architecture, brand, roadmap, and PoC archive |

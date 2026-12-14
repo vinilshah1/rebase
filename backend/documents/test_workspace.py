@@ -165,6 +165,101 @@ def test_tree_order_scope_metadata_and_crud() -> None:
     assert request(client, "DELETE", f"folders/{a['id']}").status_code == 204
 
 
+def test_workspace_http_policy() -> None:
+    owner, _ = account("alice")
+    client = browser(owner)
+    origin = settings.PUBLIC_ORIGIN
+    token = client.cookies[settings.CSRF_COOKIE_NAME].value
+    url = API + "folders"
+
+    without_token = client.post(
+        url, {"name": "Folder"}, "application/json", secure=True, headers={"Origin": origin}
+    )
+    wrong_origin = client.post(
+        url,
+        {"name": "Folder"},
+        "application/json",
+        secure=True,
+        headers={"Origin": "https://foreign.example", "X-CSRFToken": token},
+    )
+    for response in (without_token, wrong_origin):
+        assert response.status_code == 403
+        assert response.json() == {"code": "csrf_failed", "message": "Request verification failed."}
+        assert "no-store" in response["Cache-Control"]
+
+    anonymous = browser()
+    assert (
+        anonymous.post(
+            url, {}, "application/json", secure=True, headers={"Origin": origin}
+        ).status_code
+        == 403
+    )
+    unauthenticated = request(anonymous, "POST", "folders", {"name": "Folder"})
+    assert unauthenticated.status_code == 401
+    assert unauthenticated.json() == {"code": "unauthenticated", "message": "Sign-in required."}
+
+    for method in ("HEAD", "OPTIONS"):
+        response = request(client, method, "folders")
+        assert response.status_code == 405
+        assert response["Allow"] == "POST"
+    response = client.get(
+        API + "workspace/tree?format=html", secure=True, headers={"Accept": "text/html"}
+    )
+    assert response.status_code == 200
+    assert response["Content-Type"] == "application/json"
+    assert "no-store" in response["Cache-Control"]
+
+
+def test_workspace_body_size_and_strict_patch() -> None:
+    owner, workspace = account("alice")
+    folder = Folder.objects.create(workspace=workspace, name="Nested")
+    document = make_document(workspace)
+    document.folder = folder
+    document.save(update_fields=["folder"])
+    client = browser(owner)
+    route = f"documents/{document.pk}"
+    headers = {
+        "Origin": settings.PUBLIC_ORIGIN,
+        "X-CSRFToken": client.cookies[settings.CSRF_COOKIE_NAME].value,
+    }
+    body = b'{"title":"Updated"}'.ljust(8192)
+    accepted = client.patch(API + route, body, "application/json", secure=True, headers=headers)
+    assert accepted.status_code == 200
+    assert accepted.json()["folderId"] == str(folder.pk)
+    assert accepted.json()["title"] == "Updated"
+
+    for invalid, media_type in (
+        (body + b" ", "application/json"),
+        (b'{"title":1}', "application/json"),
+        (b'{"title":"Trailing\\n"}', "application/json"),
+        (b'{"title":"Updated"}', "text/plain"),
+        (b'{"title":"Updated","extra":true}', "application/json"),
+        (b"[]", "application/json"),
+        (b"{}", "application/json"),
+        (b'{"title":', "application/json"),
+    ):
+        response = client.patch(API + route, invalid, media_type, secure=True, headers=headers)
+        assert response.status_code == 400
+        assert response.json()["code"] == "invalid_request"
+
+    missing_destination = str(uuid4())
+    assert (
+        request(client, "PATCH", route, {"title": 1, "folderId": missing_destination}).status_code
+        == 404
+    )
+    assert (
+        request(
+            client, "PATCH", f"folders/{folder.pk}", {"name": 1, "parentId": missing_destination}
+        ).status_code
+        == 404
+    )
+
+    response = request(client, "PATCH", route, {"folderId": None})
+    assert response.status_code == 200
+    assert response.json()["folderId"] is None
+    assert response.json()["title"] == "Updated"
+
+
 @pytest.mark.parametrize("value", ["  ", "x\u0000", "x\u0085", "x\ud800", "x" * 201])
 def test_invalid_metadata_rejected(value: str) -> None:
     owner, _ = account("alice")

@@ -27,7 +27,7 @@ from .models import User, Workspace  # noqa: E402
 if TYPE_CHECKING:
     from django.test.client import _MonkeyPatchedWSGIResponse  # pyright: ignore[reportPrivateUsage]
 
-pytestmark = pytest.mark.django_db(transaction=True)
+pytestmark = pytest.mark.django_db(transaction=True, serialized_rollback=True)
 PASSWORD = "correct-azure-sea-harbor"
 AUTH = "/api/v1/auth/"
 HOST = "rebase.test"
