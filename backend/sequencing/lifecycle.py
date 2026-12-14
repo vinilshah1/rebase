@@ -15,13 +15,14 @@ from editing.permissions import document_role
 from sync.id_list import SavedRun
 from sync.protocol import BOUNDS, ProtocolError, decode_operation
 
-from .commit import CommitResult, GuardedEdits, VerifiedSubmission
+from .commit import CommitResult, GuardedEdits, Status, VerifiedSubmission
 from .recovery import RoomKey, RoomUnavailable, UnavailableStatus, publish_checkpoint, recover_room
 from .shards import shard_for
 
 logger = logging.getLogger(__name__)
 CHECKPOINT_QUEUE_SIZE = 32
 MAX_RECOVERIES = 2
+type Admission = Callable[[UUID, int], Status | None]
 
 
 @dataclass
@@ -76,9 +77,11 @@ class DurableRooms:
         known_id_limit: int = 1_000_000,
         idle_seconds: float = 300,
         checkpoint_interval: int = 1_000,
+        admission: Admission | None = None,
     ) -> None:
         self.worker_id = worker_id
         self._edits = GuardedEdits(worker_id)
+        self._admission = admission
         self._room_limit = room_limit
         self._known_id_limit = known_id_limit
         self._idle_seconds = idle_seconds
@@ -235,16 +238,28 @@ class DurableRooms:
                 return CommitResult("permission_denied")
         return CommitResult(status)
 
-    async def submit(self, submission: VerifiedSubmission) -> CommitResult:
+    async def probe(self, window: float) -> bool:
+        return await self._edits.probe(window)
+
+    def _admission_status(self, submission: VerifiedSubmission) -> Status | None:
         if self._closed:
-            return CommitResult("temporarily_unavailable")
+            return "temporarily_unavailable"
+        if self._admission is not None:
+            return self._admission(submission.document_id, submission.route_epoch)
+        return None
+
+    async def submit(self, submission: VerifiedSubmission) -> CommitResult:
+        if (status := self._admission_status(submission)) is not None:
+            return CommitResult(status)
         key = RoomKey(submission.document_id, submission.route_epoch)
         try:
             entry = await self._get(key)
         except RoomUnavailable as exc:
+            if (status := self._admission_status(submission)) is not None:
+                return CommitResult(status)
             return await self._unavailable(submission, exc.status)
-        if self._closed:
-            return CommitResult("temporarily_unavailable")
+        if (status := self._admission_status(submission)) is not None:
+            return CommitResult(status)
         if entry is None or entry.active or entry.invalidated:
             return CommitResult("overloaded")
         if self._entries.get(key.document_id) is not entry:

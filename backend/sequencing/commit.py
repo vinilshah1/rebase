@@ -239,12 +239,28 @@ class GuardedEdits:
         self.worker_id = worker_id
         self._rooms: dict[UUID, _Room] = {}
         self._executor = ThreadPoolExecutor(
-            max_workers=EDIT_HELPERS, thread_name_prefix="document-edit"
+            max_workers=EDIT_HELPERS + 1, thread_name_prefix="document-edit"
         )
         self._active = 0
+        self._started: dict[UUID, float] = {}
+        self._probe: asyncio.Future[None] | None = None
         self._closed = False
         self._idle = asyncio.Event()
         self._idle.set()
+
+    async def probe(self, window: float) -> bool:
+        """Reserve a probe slot and detect an edit lane at capacity without progress."""
+        loop = asyncio.get_running_loop()
+        if self._closed or (
+            len(self._started) >= EDIT_HELPERS
+            and loop.time() - max(self._started.values()) >= window
+        ):
+            return False
+        if self._probe is None or self._probe.done():
+            self._probe = loop.run_in_executor(self._executor, _check_edit_connection)
+            self._probe.add_done_callback(_observe_future)
+        await asyncio.wait_for(asyncio.shield(self._probe), window)
+        return True
 
     def install_room(
         self,
@@ -311,6 +327,7 @@ class GuardedEdits:
             if self._active == EDIT_HELPERS:
                 return CommitResult("overloaded")
             self._active += 1
+            self._started[document_id] = asyncio.get_running_loop().time()
             self._idle.clear()
             cancelled = False
             evict = True
@@ -336,6 +353,7 @@ class GuardedEdits:
                 return CommitResult("temporarily_unavailable")
             finally:
                 self._active -= 1
+                del self._started[document_id]
                 if not self._active:
                     self._idle.set()
                 if evict or cancelled:
@@ -350,17 +368,37 @@ class GuardedEdits:
         retain their room locks until they finish or the process exits.
         """
         self._closed = True
+        deadline = asyncio.get_running_loop().time() + timeout
         if not self._idle.is_set():
             try:
                 await asyncio.wait_for(self._idle.wait(), timeout)
             except TimeoutError:
                 return False
+        if self._probe is not None and not self._probe.done():
+            _, pending = await asyncio.wait(
+                [self._probe], timeout=max(0, deadline - asyncio.get_running_loop().time())
+            )
+            if pending:
+                return False
         self.close()
         return True
 
     def close(self) -> None:
-        if self._active:
+        if self._active or (self._probe is not None and not self._probe.done()):
             raise RuntimeError("Database helpers are still running")
         self._closed = True
         self._rooms.clear()
         self._executor.shutdown()
+
+
+def _check_edit_connection() -> None:
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+    finally:
+        connection.close()
+
+
+def _observe_future[T](future: asyncio.Future[T]) -> None:
+    if not future.cancelled():
+        future.exception()

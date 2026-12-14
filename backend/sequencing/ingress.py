@@ -14,7 +14,7 @@ from sync.protocol import ProtocolError
 from sync.transport import SequencerTransport, internal_message
 
 from .commit import CommitResult, VerifiedSubmission
-from .lifecycle import DurableRooms
+from .lifecycle import Admission, DurableRooms
 
 MAX_INGRESS = 256
 MAX_DOCUMENT_INGRESS = 32
@@ -23,15 +23,19 @@ MAX_AGE = 5.0
 
 
 class SequencerIngress:
-    def __init__(self, worker_id: UUID, layer: SequencerTransport) -> None:
+    def __init__(
+        self, worker_id: UUID, layer: SequencerTransport, admission: Admission | None = None
+    ) -> None:
         self.address = f"seq.{worker_id.hex}"
         self.layer = layer
-        self.rooms = DurableRooms(worker_id)
+        self.rooms = DurableRooms(worker_id, admission=admission)
         self._tasks: set[asyncio.Task[None]] = set()
         self._documents: Counter[str] = Counter()
         self._bytes = 0
         self._slots = asyncio.Semaphore(4)
         self.admitting = True
+        self.progress = float("-inf")
+        self.failure: BaseException | None = None
 
     async def _reply(self, envelope: dict[str, object], result: CommitResult) -> None:
         message = {
@@ -109,9 +113,17 @@ class SequencerIngress:
             self._bytes -= size
 
     async def receive(self) -> None:
+        loop = asyncio.get_running_loop()
+        self.progress = loop.time()
         while True:
             # Read in one dedicated loop. Channel expiry applies before local admission.
-            value = await self.layer.receive(self.address)
+            try:
+                async with asyncio.timeout(0.75):
+                    value = await self.layer.receive(self.address)
+            except TimeoutError:
+                self.progress = loop.time()
+                continue
+            self.progress = loop.time()
             try:
                 message, size = internal_message(value, "rebase.submit")
             except ProtocolError:
@@ -138,6 +150,7 @@ class SequencerIngress:
         if not task.cancelled():
             exception = task.exception()
             if exception is not None:
+                self.failure = exception
                 self.admitting = False
 
     async def drain(self, timeout: float) -> bool:

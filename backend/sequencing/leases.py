@@ -6,6 +6,7 @@ from typing import cast
 from uuid import UUID
 
 from django.db import connection, transaction
+from django.db.models import Exists, OuterRef
 
 from .models import SequencerWorker, ShardOwnership
 from .shards import SHARD_COUNT
@@ -50,6 +51,62 @@ def database_time() -> datetime:
     return now
 
 
+def eligible_workers(now: datetime) -> tuple[UUID, ...]:
+    return tuple(
+        SequencerWorker.objects.filter(
+            draining=False, last_heartbeat_at__gte=now - MEMBERSHIP_WINDOW
+        ).order_by("id").values_list("id", flat=True)[:SHARD_COUNT]
+    )
+
+
+def register_worker(worker_id: UUID) -> None:
+    now = database_time()
+    SequencerWorker.objects.create(pk=worker_id, started_at=now, last_heartbeat_at=now)
+
+
+def heartbeat_worker(worker_id: UUID) -> bool:
+    with transaction.atomic(durable=True):
+        worker = SequencerWorker.objects.select_for_update(no_key=True).filter(pk=worker_id).first()
+        now = database_time()
+        if worker is None or worker.last_heartbeat_at < now - MEMBERSHIP_WINDOW:
+            return False
+        worker.last_heartbeat_at = now
+        worker.save(update_fields=["last_heartbeat_at"])
+    return True
+
+
+def mark_draining(worker_id: UUID) -> None:
+    SequencerWorker.objects.filter(pk=worker_id).update(draining=True)
+
+
+def prune_workers() -> int:
+    """Remove a bounded batch of expired memberships without touching ownership."""
+    with transaction.atomic(durable=True):
+        now = database_time()
+        candidates = list(
+            SequencerWorker.objects.filter(last_heartbeat_at__lt=now - MEMBERSHIP_WINDOW)
+            .filter(
+                ~Exists(ShardOwnership.objects.filter(owner=OuterRef("pk"))),
+                ~Exists(ShardOwnership.objects.filter(target_owner=OuterRef("pk"))),
+            )
+            .select_for_update(skip_locked=True)
+            .order_by("last_heartbeat_at", "id").values_list("pk", flat=True)[:SHARD_COUNT]
+        )
+        removed, _ = SequencerWorker.objects.filter(pk__in=candidates).delete()
+    return removed
+
+
+def scan_shards() -> tuple[datetime, dict[int, ShardLease]]:
+    now = database_time()
+    rows = ShardOwnership.objects.order_by("shard_id").values_list(
+        "shard_id", "owner_id", "epoch", "lease_expires_at", "target_owner_id", "unowned_since"
+    )
+    return now, {
+        shard: ShardLease(owner, epoch, expires, target, unowned)
+        for shard, owner, epoch, expires, target, unowned in rows
+    }
+
+
 def acquire_shard(worker_id: UUID, shard: int) -> int | None:
     """Acquire an available shard for a registered worker, returning its committed epoch."""
     if not 0 <= shard < SHARD_COUNT:
@@ -60,13 +117,7 @@ def acquire_shard(worker_id: UUID, shard: int) -> int | None:
         lease, now = lock_lease(shard, for_edit=False)
         if lease.active_at(now):
             return None
-        eligible = set(
-            SequencerWorker.objects.filter(
-                draining=False, last_heartbeat_at__gte=now - MEMBERSHIP_WINDOW
-            )
-            .order_by("id")
-            .values_list("id", flat=True)[:SHARD_COUNT]
-        )
+        eligible = eligible_workers(now)
         if worker_id not in eligible:
             return None
         available_since = lease.expires_at or lease.unowned_since
@@ -95,4 +146,17 @@ def renew_shard(worker_id: UUID, shard: int, epoch: int) -> bool:
         if lease.owner_id != worker_id or lease.epoch != epoch or not lease.active_at(now):
             return False
         ShardOwnership.objects.filter(pk=shard).update(lease_expires_at=now + LEASE_DURATION)
+    return True
+
+
+def release_shard(worker_id: UUID, shard: int, epoch: int) -> bool:
+    with transaction.atomic(durable=True):
+        with connection.cursor() as cursor:
+            cursor.execute("SET LOCAL lock_timeout = '200ms'")
+        lease, now = lock_lease(shard, for_edit=False)
+        if lease.owner_id != worker_id or lease.epoch != epoch or not lease.active_at(now):
+            return False
+        ShardOwnership.objects.filter(pk=shard).update(
+            owner=None, lease_expires_at=None, unowned_since=now,
+        )
     return True
