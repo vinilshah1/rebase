@@ -230,6 +230,10 @@ DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q sequencing/test
 uv run --locked python manage.py validate_editing_repair --settings=core.production DOCUMENT_UUID WORKER_UUID EPOCH
 ```
 
+## Production client synchronization
+
+The v2 client stages full checkpoints and delta tails before sending `sync_ready`. It keeps one submitted edit in flight and retains the draft in memory while the same tab reconnects. Explicit close waits for the server's confirmation before starting a fresh session. The client exposes the draft for manual export and warns before leaving with pending edits.
+
 ## Quality checks
 
 After installing the locked dependencies, run `./scripts/check.sh` from the repository root in the Nix shell. A conventional environment also needs `ruff` and `basedpyright` on PATH. It runs Ruff, basedpyright, pytest, Vitest and the frontend production build, which checks TypeScript with `tsc -b` before bundling with Vite.
