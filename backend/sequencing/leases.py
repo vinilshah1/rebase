@@ -40,9 +40,14 @@ def lock_lease(shard: int, *, for_edit: bool) -> tuple[ShardLease, datetime]:
             tuple[UUID | None, int, datetime | None, UUID | None, datetime | None],
             cursor.fetchone(),
         )
+    return ShardLease(*values), database_time()
+
+
+def database_time() -> datetime:
+    with connection.cursor() as cursor:
         cursor.execute("SELECT clock_timestamp()")
         (now,) = cast(tuple[datetime], cursor.fetchone())
-    return ShardLease(*values), now
+    return now
 
 
 def acquire_shard(worker_id: UUID, shard: int) -> int | None:

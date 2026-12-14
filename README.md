@@ -198,7 +198,7 @@ DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q editing/test_du
 
 The internal sequencer helper uses a PostgreSQL shard lease to fence each edit. It locks the document and the registered editing client, then commits the operation and receipt, any new bunch ownership, and both watermarks in one transaction. The caller receives a commit result only after PostgreSQL confirms it. An interrupted or uncertain edit discards the in-memory room so it can be recovered from durable state.
 
-The guarded path accepts verified identities and room baselines. Tasks 7 and 10 provide durable room recovery and authenticated public submission.
+The guarded path accepts verified identities and recovers room state on demand. Task 10 connects this path to authenticated public submission.
 
 Run its transaction, process-crash and cancellation tests with the disposable production services. The tests terminate a test-owned PostgreSQL connection and short-lived sequencer subprocesses to verify rollback and recovery.
 
@@ -216,6 +216,18 @@ Call `POST /api/v1/documents/{documentId}/editing-clients/{clientId}/close` with
 ```sh
 cd backend
 DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q editing/test_identity.py
+```
+
+## Room recovery and checkpoints
+
+The sequencer loads one room per document and lease epoch. It restores the latest valid checkpoint, replays the ordered log, and checks the current lease and watermark before admitting an edit. Checkpoints are written in the background after each 1,000 operations. Two checkpoints and the full operation history are retained.
+
+When guarded recovery verifies corrupt history, the document is quarantined. After restoring the authoritative history, an operator can run `validate_editing_repair` with the current worker and epoch. This replays the full log and rebuilds the checkpoint before clearing quarantine.
+
+```sh
+cd backend
+DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q sequencing/test_recovery.py
+uv run --locked python manage.py validate_editing_repair --settings=core.production DOCUMENT_UUID WORKER_UUID EPOCH
 ```
 
 ## Quality checks

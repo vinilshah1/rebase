@@ -24,7 +24,8 @@ from sync.id_list import IdListError, SavedRun
 from sync.protocol import BOUNDS
 
 from .leases import lock_lease
-from .room import RoomState
+from .recovery import Checkpoint
+from .room import DocumentLimitError, RoomState
 from .shards import shard_for
 
 EDIT_HELPERS = 4
@@ -61,6 +62,7 @@ class CommitResult:
     status: Status
     seq: int | None = None
     expected_submission_seq: int | None = None
+    error_code: str | None = None
     discard_room: bool = field(default=False, repr=False, compare=False)
 
 
@@ -176,6 +178,8 @@ def _commit(
                 plan = room.state.prepare_insert(wire["beforeId"], new_id, operation.content)
             else:
                 plan = room.state.prepare_delete(wire["targetIds"])
+        except DocumentLimitError:
+            return CommitResult("invalid_operation", error_code="document_limit")
         except IdListError:
             return CommitResult("invalid_operation")
 
@@ -251,13 +255,38 @@ class GuardedEdits:
         runs: Sequence[SavedRun] = (),
     ) -> None:
         """Install an exclusively owned baseline after trusted recovery or test seeding."""
+        self.adopt_room(document_id, epoch, RoomState(seq, text_utf16, list(runs)))
+
+    def adopt_room(self, document_id: UUID, epoch: int, state: RoomState) -> None:
+        """Transfer exclusive ownership of a recovered room to the sequencer loop."""
         if self._closed:
             raise RuntimeError("Sequencer is closed")
         if document_id in self._rooms:
             raise RuntimeError("Room already installed")
         if type(epoch) is not int or not 1 <= epoch <= BOUNDS["safeInteger"]:
             raise ValueError("Invalid shard epoch")
-        self._rooms[document_id] = _Room(epoch, RoomState(seq, text_utf16, list(runs)))
+        self._rooms[document_id] = _Room(epoch, state)
+
+    def has_room(self, document_id: UUID) -> bool:
+        return document_id in self._rooms
+
+    def evict_room(self, document_id: UUID) -> bool:
+        room = self._rooms.get(document_id)
+        if room is not None:
+            if room.lock.locked():
+                return False
+            del self._rooms[document_id]
+        return True
+
+    async def capture_checkpoint(self, document_id: UUID) -> Checkpoint | None:
+        room = self._rooms.get(document_id)
+        if room is None:
+            return None
+        async with room.lock:
+            if self._rooms.get(document_id) is not room:
+                return None
+            state = room.state
+            return Checkpoint(state.seq, tuple(state.text), state.ids.save())
 
     async def snapshot(self, document_id: UUID) -> tuple[int, bytes, list[SavedRun]] | None:
         room = self._rooms.get(document_id)
@@ -321,10 +350,11 @@ class GuardedEdits:
         retain their room locks until they finish or the process exits.
         """
         self._closed = True
-        try:
-            await asyncio.wait_for(self._idle.wait(), timeout)
-        except TimeoutError:
-            return False
+        if not self._idle.is_set():
+            try:
+                await asyncio.wait_for(self._idle.wait(), timeout)
+            except TimeoutError:
+                return False
         self.close()
         return True
 

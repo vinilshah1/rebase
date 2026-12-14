@@ -22,6 +22,14 @@ class DeletePlan:
 type EditPlan = InsertPlan | DeletePlan
 
 
+class RoomInvariantError(RuntimeError):
+    pass
+
+
+class DocumentLimitError(IdListError):
+    pass
+
+
 class RoomState:
     def __init__(self, seq: int, text_utf16: bytes, runs: object) -> None:
         if type(seq) is not int or not 0 <= seq <= BOUNDS["safeInteger"]:
@@ -39,7 +47,7 @@ class RoomState:
             len(self.text) + len(units) > BOUNDS["documentUnits"]
             or self.ids.known_length + len(units) > BOUNDS["knownIds"]
         ):
-            raise IdListError("Document limit exceeded")
+            raise DocumentLimitError("Document limit exceeded")
         anchor = ElementId(before["bunchId"], before["counter"]) if before is not None else None
         new_id = ElementId(new["bunchId"], new["counter"])
         return InsertPlan(
@@ -69,4 +77,4 @@ class RoomState:
                     destination += 1
             del self.text[destination:]
         if len(self.ids) != len(self.text):
-            raise RuntimeError("I2: identity-list and UTF-16 text lengths disagree")
+            raise RoomInvariantError("I2: identity-list and UTF-16 text lengths disagree")
