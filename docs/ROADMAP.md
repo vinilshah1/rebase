@@ -33,7 +33,7 @@ Task 4 verification used PostgreSQL 18.7 and Valkey 8.1.13 over TLS. Both a clea
 | --- | --- | --- | --- | --- | --- |
 | **Task 4a Django REST Framework workspace API** | Task 4 | §9 | Move workspace, folder, document, grant and user lookup routes to DRF. Keep the existing `/api/v1` contract, Django sessions and CSRF, scoped queries and transactional writes. Generate and validate the workspace OpenAPI schema for Task 15. Account routes continue to use Django views. | Account, workspace, durable deletion and runtime acceptance tests on PostgreSQL and TLS Valkey. Verify the JSON body limit, strict field validation, error envelope and CSRF behavior. Run the repository gate and both Django deployment checks. | Medium / Pending merge |
 
-Task 4a verification used Django REST Framework 3.18.3, PostgreSQL 18.7 and Valkey 8.1.13 over TLS. A clean database migration and both deployment checks passed. The production quality gate passed 245 Python and 97 frontend tests, and the backend lockfile audit found no known vulnerabilities. The [generated OpenAPI schema](workspace-api.openapi.yaml) validated for all 13 operations across nine workspace routes.
+Task 4a verification used Django REST Framework 3.18.3, PostgreSQL 18.7 and Valkey 8.1.13 over TLS. A clean database migration and both deployment checks passed. The production quality gate passed 245 Python and 97 frontend tests, and the backend lockfile audit found no known vulnerabilities. The [generated OpenAPI schema](workspace-api.openapi.yaml) validated for all 13 operations across nine workspace routes. [Task 4a PR](https://github.com/vinilshah1/rebase/pull/10)
 
 ## Durable editing
 
