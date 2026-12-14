@@ -97,9 +97,12 @@ class IdList:
     def visible_index_after(self, before_id: ElementId | None) -> int:
         return 0 if before_id is None else self.index_of(before_id, "left") + 1
 
-    def insert_after(
-        self, before_id: ElementId | None, new_id: ElementId, count: int = 1
-    ) -> None:
+    def insert_after(self, before_id: ElementId | None, new_id: ElementId, count: int = 1) -> None:
+        index = self.insertion_index(before_id, new_id, count)
+        self.insert_at(index, new_id, count)
+
+    def insertion_index(self, before_id: ElementId | None, new_id: ElementId, count: int) -> int:
+        """Validate the entire insert without changing the known list."""
         _validate_range(new_id.bunch_id, new_id.counter, count, allow_empty=False)
         index = 0
         if before_id is not None:
@@ -109,16 +112,43 @@ class IdList:
             index = anchor_index + 1
         end_counter = new_id.counter + count
         if any(
-            element.bunch_id == new_id.bunch_id
-            and new_id.counter <= element.counter < end_counter
+            element.bunch_id == new_id.bunch_id and new_id.counter <= element.counter < end_counter
             for element in self._elements
         ):
             raise IdListError("An inserted id is already known")
+        return index
+
+    def insert_at(self, index: int, new_id: ElementId, count: int) -> None:
+        """Apply a validated insertion while the list is still exclusively held."""
         # Build the entire insertion before touching existing state.
         inserted = [
-            Element(new_id.bunch_id, counter) for counter in range(new_id.counter, end_counter)
+            Element(new_id.bunch_id, counter)
+            for counter in range(new_id.counter, new_id.counter + count)
         ]
         self._elements[index:index] = inserted
+
+    def deletion_positions(self, targets: set[tuple[str, int]]) -> list[tuple[int, int]]:
+        """Return known and visible indices of live targets, after checking all IDs."""
+        positions: list[tuple[int, int]] = []
+        remaining = targets.copy()
+        visible = 0
+        for known, element in enumerate(self._elements):
+            key = (element.bunch_id, element.counter)
+            if key in remaining:
+                remaining.remove(key)
+                if not element.is_deleted:
+                    positions.append((known, visible))
+                if not remaining:
+                    return positions
+            visible += not element.is_deleted
+        if remaining:
+            raise IdListError("Unknown delete target")
+        return positions
+
+    def mark_deleted(self, positions: list[tuple[int, int]]) -> None:
+        """Apply validated tombstones while the list is still exclusively held."""
+        for known, _ in positions:
+            self._elements[known].is_deleted = True
 
     def delete(self, target_id: ElementId) -> None:
         index = self._find(target_id)

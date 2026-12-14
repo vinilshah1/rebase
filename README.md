@@ -193,6 +193,19 @@ cd backend
 DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q editing/test_durable_schema.py
 ```
 
+## Guarded editing transactions
+
+The internal sequencer helper uses a PostgreSQL shard lease to fence each edit. It locks the document and the registered editing client, then commits the operation and receipt, any new bunch ownership, and both watermarks in one transaction. The caller receives a commit result only after PostgreSQL confirms it. An interrupted or uncertain edit discards the in-memory room so it can be recovered from durable state.
+
+The guarded path currently accepts seeded, verified identities and room baselines. Tasks 6, 7 and 10 provide identity registration, durable room recovery and authenticated public submission.
+
+Run its transaction, process-crash and cancellation tests with the disposable production services. The tests terminate a test-owned PostgreSQL connection and short-lived sequencer subprocesses to verify rollback and recovery.
+
+```sh
+cd backend
+DJANGO_SETTINGS_MODULE=core.production uv run --locked pytest -q sequencing/test_guarded_commit.py
+```
+
 ## Quality checks
 
 After installing the locked dependencies, run `./scripts/check.sh` from the repository root in the Nix shell. A conventional environment also needs `ruff` and `basedpyright` on PATH. It runs Ruff, basedpyright, pytest, Vitest and the frontend production build, which checks TypeScript with `tsc -b` before bundling with Vite.

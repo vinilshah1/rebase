@@ -36,6 +36,9 @@ class EditingClient(models.Model):
 
 
 class DocumentBunch(models.Model):
+    if TYPE_CHECKING:
+        editing_client_id: UUID
+
     pk = models.CompositePrimaryKey("document_id", "bunch_id")
     document = models.ForeignKey(Document, on_delete=models.CASCADE)
     bunch_id = models.UUIDField()
