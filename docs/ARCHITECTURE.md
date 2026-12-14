@@ -19,7 +19,7 @@ Use a modular Django monolith with independently runnable process roles, not sep
 | Component | Responsibility |
 | --- | --- |
 | Browser | Markdown editing, optimistic local changes, pending operations, reconciliation, WebSocket session |
-| Django REST API | Ordinary HTTP requests for document/workspace management and other non-live application features |
+| HTTP API | Django views for accounts and session setup. Django REST Framework views and serializers for workspace, document and sharing requests. |
 | WebSocket gateway | Authenticate and authorize connections, route submissions, read committed operations, deliver them to clients, handle presence |
 | Sequencer worker | Own logical shards, load canonical rooms, validate and serialize document operations, commit authoritative history |
 | Background worker | Separate role for non-interactive jobs when needed; not an authoritative document writer |

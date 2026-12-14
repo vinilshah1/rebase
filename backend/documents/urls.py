@@ -3,13 +3,15 @@ from django.urls import path
 from . import views
 
 urlpatterns = [
-    path("workspace/tree", views.tree),
-    path("folders", views.create_folder),
-    path("folders/<uuid:folder_id>", views.folder_detail),
-    path("documents", views.create_document),
-    path("documents/shared", views.shared_documents),
-    path("documents/<uuid:document_id>", views.document_detail),
-    path("documents/<uuid:document_id>/permissions", views.permissions),
-    path("documents/<uuid:document_id>/permissions/<uuid:user_id>", views.permission_detail),
-    path("users/lookup", views.lookup_user),
+    path("workspace/tree", views.WorkspaceTree.as_view()),
+    path("folders", views.FolderCollection.as_view()),
+    path("folders/<uuid:folder_id>", views.FolderDetail.as_view()),
+    path("documents", views.DocumentCollection.as_view()),
+    path("documents/shared", views.SharedDocuments.as_view()),
+    path("documents/<uuid:document_id>", views.DocumentDetail.as_view()),
+    path("documents/<uuid:document_id>/permissions", views.PermissionList.as_view()),
+    path(
+        "documents/<uuid:document_id>/permissions/<uuid:user_id>", views.PermissionDetail.as_view()
+    ),
+    path("users/lookup", views.UserLookup.as_view()),
 ]

@@ -2,7 +2,7 @@ import json
 from collections.abc import Callable
 from functools import wraps
 from ipaddress import ip_address
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from django.db import InterfaceError, OperationalError
 from django.http import HttpRequest, HttpResponse, JsonResponse
@@ -10,6 +10,10 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_variables
 
 ApiView = Callable[..., HttpResponse]
+
+
+class BodyStream(Protocol):
+    def read(self, size: int, /) -> bytes: ...
 
 
 class ApiError(Exception):
@@ -62,8 +66,13 @@ def endpoint(*methods: str) -> Callable[[ApiView], ApiView]:
 def json_object(request: HttpRequest) -> dict[str, object] | None:
     if request.content_type != "application/json":
         return None
+    return read_json_object(request)
+
+
+@sensitive_variables("body", "data")
+def read_json_object(stream: BodyStream) -> dict[str, object] | None:
     try:
-        body = request.read(8193)
+        body = stream.read(8193)
         if len(body) > 8192:
             return None
         data = json.loads(body.decode("utf-8"))
