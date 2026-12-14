@@ -18,7 +18,7 @@ from .ingress import SequencerIngress
 from .leases import (
     LEASE_DURATION,
     MEMBERSHIP_WINDOW,
-    acquire_shard,
+    claim_shard,
     heartbeat_worker,
     mark_draining,
     prune_workers,
@@ -26,7 +26,9 @@ from .leases import (
     release_shard,
     renew_shard,
     scan_shards,
+    transfer_shard,
 )
+from .planner import replan
 from .shards import shard_for
 
 HEALTH_WINDOW = 2.0
@@ -36,6 +38,8 @@ DISCOVERY_INTERVAL = 2.0
 DRAIN_SECONDS = 5.0
 READ_MARGIN = 1.0
 CLAIMS_PER_SCAN = 16
+FALLBACK_DWELL = 15.0
+PLANNER_INTERVAL = 2.0
 
 
 class WorkerUnavailable(RuntimeError):
@@ -91,6 +95,10 @@ class LocalLease:
     deadline: float
     renew_at: float
     verified: bool = True
+    fallback_until: float = 0.0
+    drain_deadline: float | None = None
+    transfer_retry: float = 0.0
+    yielding: bool = False
 
 
 def jitter(seconds: float) -> float:
@@ -106,8 +114,11 @@ class SequencerRuntime:
         self.leases: dict[int, LocalLease] = {}
         self.lease_lane = DatabaseLane("sequencer-leases")
         self.membership_lane = DatabaseLane("sequencer-membership")
+        self.planner_lane = DatabaseLane("sequencer-planner")
         self._receiver: asyncio.Task[None] | None = None
         self._registered = False
+        self._stopping = False
+        self._draining = False
         self._loop_progress = self._edit_progress = self._transport_progress = float("-inf")
         self._membership_deadline = float("-inf")
         self._next_discovery = self._next_cleanup = 0.0
@@ -129,7 +140,7 @@ class SequencerRuntime:
         lease = self.leases.get(shard_for(document_id))
         if lease is None or lease.epoch != epoch:
             return "not_owner"
-        if not lease.verified or now >= lease.deadline:
+        if not lease.verified or lease.drain_deadline is not None or now >= lease.deadline:
             return "temporarily_unavailable"
         return None
 
@@ -193,6 +204,16 @@ class SequencerRuntime:
                 except (DatabaseError, TimeoutError):
                     pass
 
+    async def _plan(self) -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            if not self._stopping and self._can_manage(loop.time()):
+                try:
+                    await self.planner_lane.call(replan)
+                except (DatabaseError, TimeoutError):
+                    pass
+            await asyncio.sleep(jitter(PLANNER_INTERVAL))
+
     async def _renew(self, shard: int, lease: LocalLease) -> None:
         started = asyncio.get_running_loop().time()
         try:
@@ -214,7 +235,7 @@ class SequencerRuntime:
         loop = asyncio.get_running_loop()
         started = loop.time()
         self._next_discovery = started + jitter(DISCOVERY_INTERVAL)
-        date, rows = await self.lease_lane.call(scan_shards)
+        date, rows, eligible = await self.lease_lane.call(scan_shards)
         targeted: list[int] = []
         available: list[int] = []
         for shard, row in rows.items():
@@ -232,27 +253,72 @@ class SequencerRuntime:
                     and started + remaining - loop.time() > READ_MARGIN
                 ):
                     # Recover an acquire/renew that committed before its reply was lost.
-                    self.leases[shard] = LocalLease(row.epoch, started + remaining, loop.time())
+                    fallback = row.target_id in eligible and row.target_id != self.worker_id
+                    self.leases[shard] = LocalLease(
+                        row.epoch, started + remaining, loop.time(),
+                        fallback_until=loop.time() + FALLBACK_DWELL if fallback else 0.0,
+                    )
+                current = self.leases.get(shard)
+                if current is not None and not current.yielding:
+                    self._reconcile_target(current, row.target_id, eligible, loop.time())
             if not row.active_at(date):
                 (targeted if row.target_id == self.worker_id else available).append(shard)
         for shard in (targeted + available)[:CLAIMS_PER_SCAN]:
             observed = loop.time()
-            if not self._can_manage(observed) or any(
+            if self._stopping or not self._can_manage(observed) or any(
                 lease.renew_at <= observed for lease in self.leases.values()
             ):
                 return
             try:
-                epoch = await self.lease_lane.call(acquire_shard, self.worker_id, shard)
+                grant = await self.lease_lane.call(claim_shard, self.worker_id, shard)
             except (DatabaseError, TimeoutError):
                 # A later scan can establish authority for an ambiguous acquisition.
                 continue
-            if epoch is not None:
+            if grant is not None:
                 if shard in self.leases:
                     self._drop_lease(shard)
                 self.leases[shard] = LocalLease(
-                    epoch, observed + LEASE_DURATION.total_seconds(),
+                    grant.epoch, observed + LEASE_DURATION.total_seconds(),
                     observed + jitter(RENEW_INTERVAL),
+                    fallback_until=loop.time() + FALLBACK_DWELL if grant.fallback else 0.0,
                 )
+
+    def _reconcile_target(
+        self, lease: LocalLease, target: UUID | None, members: tuple[UUID, ...], now: float,
+    ) -> None:
+        other_live_target = target != self.worker_id and target in members
+        if other_live_target and lease.drain_deadline is None and now >= lease.fallback_until:
+            lease.drain_deadline = now + DRAIN_SECONDS
+        elif not other_live_target and lease.drain_deadline is not None:
+            lease.verified = False
+            lease.renew_at = now
+            lease.drain_deadline = None
+
+    async def _advance_transfer(self, shard: int, lease: LocalLease, now: float) -> None:
+        deadline = lease.drain_deadline
+        if deadline is None or lease.yielding:
+            return
+        if now >= deadline:
+            # Already-running DB guards keep their locks. Do not renew past the drain bound.
+            lease.yielding = True
+            lease.verified = False
+            lease.renew_at = float("inf")
+        elif not self.ingress.busy_shard(shard) and now >= lease.transfer_retry:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    released = await self.lease_lane.call(
+                        transfer_shard, self.worker_id, shard, lease.epoch,
+                    )
+            except (DatabaseError, TimeoutError):
+                lease.transfer_retry = now + random.uniform(0.05, 0.15)
+                return
+            if released:
+                self._drop_lease(shard)
+            else:
+                # The target can change while draining. Reopen only after confirming ownership.
+                lease.verified = False
+                lease.renew_at = now
+                lease.drain_deadline = None
 
     async def _maintain_leases(self) -> None:
         loop = asyncio.get_running_loop()
@@ -264,22 +330,28 @@ class SequencerRuntime:
                 now = loop.time()
                 if now >= lease.deadline:
                     self._drop_lease(shard)
-                elif now >= lease.renew_at and self._can_manage(now):
-                    await self._renew(shard, lease)
+                elif self._can_manage(now):
+                    if not self._stopping:
+                        await self._advance_transfer(shard, lease, now)
+                    now = loop.time()
+                    if shard in self.leases and now >= lease.renew_at and self._can_manage(now):
+                        await self._renew(shard, lease)
             now = loop.time()
-            if now >= self._next_discovery and self._can_manage(now):
+            if not self._stopping and now >= self._next_discovery and self._can_manage(now):
                 try:
                     await self._discover()
                 except (DatabaseError, TimeoutError):
                     for lease in self.leases.values():
                         lease.verified = False
-                        lease.renew_at = now + random.uniform(0.05, 0.15)
+                        if not lease.yielding:
+                            lease.renew_at = now + random.uniform(0.05, 0.15)
             await asyncio.sleep(0.05)
 
     async def run(self, stop: asyncio.Event, ready: Callable[[], None]) -> None:
         loop = asyncio.get_running_loop()
         jobs: set[asyncio.Task[None]] = set()
         stopped: asyncio.Task[bool] | None = None
+        drain_deadline: float | None = None
         try:
             async with asyncio.timeout(3):
                 await self.layer.send(self.ingress.address, {"type": "runtime.startup"})
@@ -300,6 +372,7 @@ class SequencerRuntime:
                 asyncio.create_task(self._watch_transport()),
                 asyncio.create_task(self._heartbeat()),
                 asyncio.create_task(self._maintain_leases()),
+                asyncio.create_task(self._plan()),
             }
             stopped = asyncio.create_task(stop.wait())
             ready()
@@ -307,6 +380,8 @@ class SequencerRuntime:
             for job in jobs.intersection(done):
                 job.result()
                 raise WorkerUnavailable("Sequencer task exited unexpectedly")
+            drain_deadline = loop.time() + DRAIN_SECONDS
+            await self._begin_drain(jobs, drain_deadline)
         except (OSError, DatabaseError, RedisError, TimeoutError) as exc:
             raise WorkerUnavailable("Sequencer dependency became unavailable") from exc
         finally:
@@ -321,33 +396,53 @@ class SequencerRuntime:
                 for job in done:
                     if not job.cancelled():
                         job.exception()
-            await self._shutdown()
+            await self._shutdown(drain_deadline)
             if pending:
                 raise UnsafeShutdown("Sequencer tasks did not stop before shutdown")
 
-    async def _shutdown(self) -> None:
+    async def _begin_drain(self, jobs: set[asyncio.Task[None]], deadline: float) -> None:
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + DRAIN_SECONDS
-        if self._registered:
+        self._stopping = True
+        self.ingress.admitting = False
+        async with asyncio.timeout_at(deadline):
+            while not self._draining:
+                if not self._healthy(loop.time()):
+                    raise WorkerUnavailable("Sequencer became unhealthy during drain")
+                try:
+                    await self.membership_lane.call(mark_draining, self.worker_id)
+                    self._draining = True
+                except (DatabaseError, TimeoutError):
+                    await asyncio.sleep(0.05)
+            finish = asyncio.create_task(self.ingress.finish_requests(deadline - loop.time()))
             try:
-                await self.membership_lane.call(mark_draining, self.worker_id)
+                done, _ = await asyncio.wait([*jobs, finish], return_when=asyncio.FIRST_COMPLETED)
+                if any(task is not finish for task in done):
+                    raise WorkerUnavailable("Sequencer task failed during drain")
+            finally:
+                finish.cancel()
+                await asyncio.gather(finish, return_exceptions=True)
+
+    async def _shutdown(self, deadline: float | None = None) -> None:
+        loop = asyncio.get_running_loop()
+        if deadline is None:
+            deadline = loop.time() + DRAIN_SECONDS
+        if self._registered and not self._draining and loop.time() < deadline:
+            try:
+                async with asyncio.timeout_at(deadline):
+                    await self.membership_lane.call(mark_draining, self.worker_id)
             except (DatabaseError, TimeoutError):
                 pass
         drained = await self.ingress.drain(max(0, deadline - loop.time()))
-        if drained:
-            for shard, lease in self.leases.items():
-                if loop.time() >= min(lease.deadline, deadline):
-                    continue
-                try:
-                    async with asyncio.timeout_at(deadline):
-                        await self.lease_lane.call(
-                            release_shard, self.worker_id, shard, lease.epoch
-                        )
-                except (DatabaseError, TimeoutError):
-                    continue
+        if drained and self._registered and loop.time() < deadline - 0.1:
+            try:
+                async with asyncio.timeout_at(deadline - 0.1):
+                    await self._release_owned()
+            except TimeoutError:
+                pass
         remaining = max(0, deadline - loop.time())
         closed = await asyncio.gather(
             self.lease_lane.close(remaining), self.membership_lane.close(remaining),
+            self.planner_lane.close(remaining),
         )
         try:
             async with asyncio.timeout(max(0.1, deadline - loop.time())):
@@ -356,3 +451,24 @@ class SequencerRuntime:
             pass
         if not drained or not all(closed):
             raise UnsafeShutdown("Sequencer database helpers exceeded the shutdown deadline")
+
+    async def _release_owned(self) -> None:
+        # Cancellation can hide the result of a committed claim. Wait for the lease lane
+        # and discover ownership from PostgreSQL after all maintenance tasks have stopped.
+        while True:
+            try:
+                now, rows, _ = await self.lease_lane.call(scan_shards)
+            except (DatabaseError, TimeoutError):
+                await asyncio.sleep(0.05)
+                continue
+            retry = False
+            for shard, lease in rows.items():
+                if lease.owner_id != self.worker_id or not lease.active_at(now):
+                    continue
+                try:
+                    await self.lease_lane.call(release_shard, self.worker_id, shard, lease.epoch)
+                except (DatabaseError, TimeoutError):
+                    retry = True
+            if not retry:
+                return
+            await asyncio.sleep(0.05)

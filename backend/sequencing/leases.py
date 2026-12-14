@@ -28,6 +28,12 @@ class ShardLease:
         return self.expires_at is not None and self.expires_at > now
 
 
+@dataclass(frozen=True)
+class LeaseGrant:
+    epoch: int
+    fallback: bool
+
+
 def lock_lease(shard: int, *, for_edit: bool) -> tuple[ShardLease, datetime]:
     """Read the database clock only after the conflicting shard row lock is acquired."""
     lock = "FOR SHARE" if for_edit else "FOR NO KEY UPDATE"
@@ -96,19 +102,31 @@ def prune_workers() -> int:
     return removed
 
 
-def scan_shards() -> tuple[datetime, dict[int, ShardLease]]:
-    now = database_time()
-    rows = ShardOwnership.objects.order_by("shard_id").values_list(
+def read_shards(*, lock: bool = False) -> dict[int, ShardLease]:
+    shards = ShardOwnership.objects.order_by("shard_id")
+    if lock:
+        shards = shards.select_for_update(no_key=True)
+    rows = shards.values_list(
         "shard_id", "owner_id", "epoch", "lease_expires_at", "target_owner_id", "unowned_since"
     )
-    return now, {
+    return {
         shard: ShardLease(owner, epoch, expires, target, unowned)
         for shard, owner, epoch, expires, target, unowned in rows
     }
 
 
+def scan_shards() -> tuple[datetime, dict[int, ShardLease], tuple[UUID, ...]]:
+    now = database_time()
+    return now, read_shards(), eligible_workers(now)
+
+
 def acquire_shard(worker_id: UUID, shard: int) -> int | None:
     """Acquire an available shard for a registered worker, returning its committed epoch."""
+    grant = claim_shard(worker_id, shard)
+    return grant.epoch if grant is not None else None
+
+
+def claim_shard(worker_id: UUID, shard: int) -> LeaseGrant | None:
     if not 0 <= shard < SHARD_COUNT:
         raise ValueError("Invalid shard")
     with transaction.atomic(durable=True):
@@ -121,11 +139,8 @@ def acquire_shard(worker_id: UUID, shard: int) -> int | None:
         if worker_id not in eligible:
             return None
         available_since = lease.expires_at or lease.unowned_since
-        if (
-            lease.target_id in eligible
-            and lease.target_id != worker_id
-            and (available_since is None or now < available_since + TARGET_GRACE)
-        ):
+        fallback = lease.target_id in eligible and lease.target_id != worker_id
+        if fallback and (available_since is None or now < available_since + TARGET_GRACE):
             return None
         epoch = lease.epoch + 1
         ShardOwnership.objects.filter(pk=shard).update(
@@ -134,7 +149,7 @@ def acquire_shard(worker_id: UUID, shard: int) -> int | None:
             lease_expires_at=now + LEASE_DURATION,
             unowned_since=None,
         )
-    return epoch
+    return LeaseGrant(epoch, fallback)
 
 
 def renew_shard(worker_id: UUID, shard: int, epoch: int) -> bool:
@@ -149,14 +164,22 @@ def renew_shard(worker_id: UUID, shard: int, epoch: int) -> bool:
     return True
 
 
-def release_shard(worker_id: UUID, shard: int, epoch: int) -> bool:
+def release_shard(worker_id: UUID, shard: int, epoch: int, *, transfer: bool = False) -> bool:
     with transaction.atomic(durable=True):
         with connection.cursor() as cursor:
             cursor.execute("SET LOCAL lock_timeout = '200ms'")
         lease, now = lock_lease(shard, for_edit=False)
         if lease.owner_id != worker_id or lease.epoch != epoch or not lease.active_at(now):
             return False
+        if transfer and (
+            lease.target_id == worker_id or lease.target_id not in eligible_workers(now)
+        ):
+            return False
         ShardOwnership.objects.filter(pk=shard).update(
             owner=None, lease_expires_at=None, unowned_since=now,
         )
     return True
+
+
+def transfer_shard(worker_id: UUID, shard: int, epoch: int) -> bool:
+    return release_shard(worker_id, shard, epoch, transfer=True)

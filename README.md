@@ -121,6 +121,15 @@ uv run --locked uvicorn core.gateway:application --host 127.0.0.1 --port 8011 --
 uv run --locked python manage.py runsequencer
 ```
 
+Run more sequencer processes with the same settings to distribute the 64 shards. The planner observes membership changes before publishing targets. Each process drains its active writes before releasing leases it can safely hand over. `SIGTERM` starts a five-second shutdown window. If a process exits before releasing a lease, another eligible sequencer can take over after its database deadline.
+
+```sh
+uv run --locked python manage.py shard_status
+uv run --locked python manage.py rebalance_shards
+```
+
+`shard_status` reports actual owners, targets, epochs and uncovered shards. `rebalance_shards` runs one planner tick under the same lock and stabilization rules as the worker loops.
+
 For production HTTPS behind ingress, enable Uvicorn proxy headers with an explicit allowlist of ingress addresses and have ingress overwrite client-supplied forwarding headers. Keep admin private. Run the same deploy check with the actual production settings and environment before deployment.
 
 Stop the three role processes before teardown. To reset the disposable runtime, remove these containers and their local credential directory, then repeat startup.

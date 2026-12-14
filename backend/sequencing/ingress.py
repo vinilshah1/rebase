@@ -15,6 +15,7 @@ from sync.transport import SequencerTransport, internal_message
 
 from .commit import CommitResult, VerifiedSubmission
 from .lifecycle import Admission, DurableRooms
+from .shards import shard_for
 
 MAX_INGRESS = 256
 MAX_DOCUMENT_INGRESS = 32
@@ -31,6 +32,7 @@ class SequencerIngress:
         self.rooms = DurableRooms(worker_id, admission=admission)
         self._tasks: set[asyncio.Task[None]] = set()
         self._documents: Counter[str] = Counter()
+        self._active_shards: Counter[int] = Counter()
         self._bytes = 0
         self._slots = asyncio.Semaphore(4)
         self.admitting = True
@@ -102,7 +104,14 @@ class SequencerIngress:
                     cast(int, message["submissionSeq"]),
                     message["op"],
                 )
-                result = await self.rooms.submit(submission)
+                shard = shard_for(submission.document_id)
+                self._active_shards[shard] += 1
+                try:
+                    result = await self.rooms.submit(submission)
+                finally:
+                    self._active_shards[shard] -= 1
+                    if not self._active_shards[shard]:
+                        del self._active_shards[shard]
                 await self._reply(message, result)
                 if result.seq is not None:
                     await self._hint(document_id, result.seq)
@@ -153,11 +162,18 @@ class SequencerIngress:
                 self.failure = exception
                 self.admitting = False
 
-    async def drain(self, timeout: float) -> bool:
+    def busy_shard(self, shard: int) -> bool:
+        return bool(self._active_shards[shard])
+
+    async def finish_requests(self, timeout: float) -> bool:
         self.admitting = False
+        if not self._tasks:
+            return True
+        _, pending = await asyncio.wait(self._tasks, timeout=timeout)
+        return not pending
+
+    async def drain(self, timeout: float) -> bool:
         deadline = asyncio.get_running_loop().time() + timeout
-        if self._tasks:
-            _, pending = await asyncio.wait(self._tasks, timeout=timeout)
-            if pending:
-                return False
+        if not await self.finish_requests(timeout):
+            return False
         return await self.rooms.drain(max(0, deadline - asyncio.get_running_loop().time()))
