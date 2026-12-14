@@ -1,6 +1,6 @@
 # Rebase
 
-Rebase is a writing-first, real-time collaborative Markdown workspace for prompts, system instructions, agent skills and research context. This checkout runs the collaborative editing proof of concept. The production implementation is tracked in the roadmap.
+Rebase is a writing-first, real-time collaborative Markdown workspace for prompts, system instructions, agent skills and research context. The workspace runs against the production API. The original collaborative editing proof of concept remains available in local development. The [roadmap](docs/ROADMAP.md) tracks implementation and verification.
 
 ## Docs
 
@@ -50,7 +50,7 @@ npm ci
 npm run dev
 ```
 
-Open Vite's local URL in two tabs with the same `?room=demo` query. The frontend proxies WebSockets to port 8000. Both clients should see edits to that room.
+Open `/poc/?room=demo` on Vite's local URL in two tabs. The frontend proxies the PoC WebSockets to port 8000. Both clients should see edits to that room.
 
 ## Run the production runtime locally
 
@@ -131,6 +131,37 @@ uv run --locked python manage.py rebalance_shards
 `shard_status` reports actual owners, targets, epochs and uncovered shards. `rebalance_shards` runs one planner tick under the same lock and stabilization rules as the worker loops.
 
 For production HTTPS behind ingress, enable Uvicorn proxy headers with an explicit allowlist of ingress addresses and have ingress overwrite client-supplied forwarding headers. Keep admin private. Run the same deploy check with the actual production settings and environment before deployment.
+
+### Review the workspace locally
+
+Use the disposable PostgreSQL and TLS Valkey services described above. Export `REBASE_PUBLIC_ORIGIN=https://localhost:8044` in the backend shell before starting the reviewer. For browser registration, use a Turnstile site key that allows `localhost` and its matching server secret. Export the public key as `VITE_TURNSTILE_SITE_KEY` before building the frontend and the private key as `REBASE_TURNSTILE_SECRET_KEY` before starting Django.
+
+```sh
+(cd frontend && npm ci && npm run build)
+cd backend
+uv run --locked python manage.py migrate
+REBASE_PREVIEW_CERTS=$(mktemp -d)
+openssl req -x509 -newkey rsa:2048 -noenc -days 3 -subj '/CN=localhost' \
+  -addext 'subjectAltName=DNS:localhost' -keyout "$REBASE_PREVIEW_CERTS/key.pem" \
+  -out "$REBASE_PREVIEW_CERTS/cert.pem"
+uv run --locked uvicorn core.local_preview:application --host 127.0.0.1 --port 8044 \
+  --ssl-certfile "$REBASE_PREVIEW_CERTS/cert.pem" --ssl-keyfile "$REBASE_PREVIEW_CERTS/key.pem" \
+  --no-proxy-headers
+```
+
+Open `https://localhost:8044` and accept the self-signed certificate for this local origin. Run `uv run --locked python manage.py runsequencer` in a second backend terminal with the same runtime environment to enable editing. The local reviewer serves the built app, API and WebSocket gateway through one HTTPS origin.
+
+### Run the workspace browser checks
+
+Use a disposable database whose name starts with `rebase_browser_`, set `REBASE_TURNSTILE_SECRET_KEY=browser-fixture-key`, and build the frontend with `VITE_TURNSTILE_SITE_KEY=browser-fixture-sitekey`. In the preview command above, replace `core.local_preview:application` with `--app-dir ../scripts browser_fixture:application` and add `PYTHONPATH="$PWD"` before `uv run`. The fixture responds at the provider boundary and Django still checks the challenge response and redeems the token. For these tests, the browser also supplies a fixture widget.
+
+```sh
+docker run --rm --init --network host --ipc=host --user "$(id -u):$(id -g)" \
+  -e HOME=/tmp -v "$PWD/frontend:/work" -w /work \
+  mcr.microsoft.com/playwright:v1.66.0-noble npm run test:browser
+```
+
+Regenerate the checked-in workspace client types with `npm run schema:workspace` from `frontend/` after changing the OpenAPI schema.
 
 Stop the three role processes before teardown. To reset the disposable runtime, remove these containers and their local credential directory, then repeat startup.
 

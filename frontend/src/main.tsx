@@ -1,5 +1,7 @@
+import { lazy, Suspense } from 'react';
 import { createRoot } from "react-dom/client";
-import App from "./App";
+import { WorkspaceApp } from './workspace/WorkspaceApp';
+import '@fontsource-variable/geist';
 import "./index.css";
 
 const root = document.getElementById("root");
@@ -9,4 +11,6 @@ if (!root) {
 }
 
 // One editor/socket lifecycle per mount; intentionally no StrictMode.
-createRoot(root).render(<App />);
+const showPoc = import.meta.env.DEV && /^\/poc\/?$/.test(location.pathname);
+const Poc = showPoc ? lazy(() => import('./App')) : null;
+createRoot(root).render(Poc ? <Suspense fallback={null}><Poc /></Suspense> : <WorkspaceApp />);
