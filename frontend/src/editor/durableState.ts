@@ -155,8 +155,15 @@ function pendingBytes(op: Operation): number {
   return JSON.stringify(op).length + 128
 }
 
-export function queueLocalChanges(
-  state: DurableState, changes: readonly LocalChange[], now: number,
+export type LocalOperationBuilder = (
+  document: () => DurableDocument,
+  remove: (ids: readonly WireId[]) => void,
+  insert: (anchor: WireId | null, text: string) => WireId,
+) => void
+
+export function queueLocalOperations(
+  state: DurableState, build: LocalOperationBuilder, now: number,
+  observe?: (document: DurableDocument, op: Operation) => void,
 ): ChangeResult {
   if (!state.canEdit || state.phase === 'blocked' || state.phase === 'read_only'
       || state.pendingRejection !== null) {
@@ -169,6 +176,7 @@ export function queueLocalChanges(
   let totalBytes = pending.reduce((sum, op) => sum + pendingBytes(op), 0)
 
   const append = (op: Operation) => {
+    observe?.(local, op)
     local = applyDurableOperation(local, op)
     const previous = pending.at(-1)
     // pending[0] is frozen once prepared. Only merge unsent operations.
@@ -189,34 +197,25 @@ export function queueLocalChanges(
   }
 
   try {
-    for (const { from, deleteCount, insert } of changes) {
-      if (!Number.isSafeInteger(from) || !Number.isSafeInteger(deleteCount)
-          || from < 0 || deleteCount < 0 || from + deleteCount > local.text.length) {
-        throw new Error('Invalid local range')
+    build(() => local, ids => {
+      if (ids.length > bounds.pendingUnits) throw new DraftLimit()
+      for (let offset = 0; offset < ids.length; offset += bounds.operationUnits) {
+        append({ kind: 'delete', targetIds: ids.slice(offset, offset + bounds.operationUnits) })
       }
-      if (insert.length > 2 * bounds.pendingUnits || deleteCount > bounds.pendingUnits) {
-        throw new DraftLimit()
-      }
-      const text = normalizeEditorText(insert)
+    }, (beforeId, text) => {
       if (text.length > bounds.pendingUnits || counter + text.length - 1 > bounds.safeInteger) {
         throw new DraftLimit()
       }
-      for (let removed = 0; removed < deleteCount;) {
-        const count = Math.min(bounds.operationUnits, deleteCount - removed)
-        const targetIds = Array.from({ length: count }, (_, index) => ({ ...local.idList.at(from + index) }))
-        append({ kind: 'delete', targetIds })
-        removed += count
-      }
-      let beforeId = from === 0 ? null : { ...local.idList.at(from - 1) }
-      for (let offset = 0; offset < text.length;) {
+      const firstId = { bunchId: state.bunchId, counter }
+      for (let offset = 0; offset < text.length; offset += bounds.operationUnits) {
         const content = text.slice(offset, offset + bounds.operationUnits)
         const newId = { bunchId: state.bunchId, counter }
         append({ kind: 'insert', beforeId, newId, count: content.length, contentB64: encodeText(content) })
         counter += content.length
-        offset += content.length
         beforeId = { bunchId: state.bunchId, counter: counter - 1 }
       }
-    }
+      return firstId
+    })
   } catch (error) {
     return { state, accepted: false, reason: error instanceof DraftLimit ? 'limit' : 'invalid_change' }
   }
@@ -224,6 +223,24 @@ export function queueLocalChanges(
     ...state, pending, local, nextCounter: counter,
     recoverySince: state.phase === 'recovering' && pending.length ? nowOr(state.recoverySince, now) : state.recoverySince,
   }, accepted: true }
+}
+
+export function queueLocalChanges(
+  state: DurableState, changes: readonly LocalChange[], now: number,
+  observe?: (document: DurableDocument, op: Operation) => void,
+): ChangeResult {
+  return queueLocalOperations(state, (document, remove, insertAt) => {
+    for (const { from, deleteCount, insert } of changes) {
+      const { idList, text } = document()
+      if (!Number.isSafeInteger(from) || !Number.isSafeInteger(deleteCount)
+          || from < 0 || deleteCount < 0 || from + deleteCount > text.length) {
+        throw new Error('Invalid local range')
+      }
+      if (insert.length > 2 * bounds.pendingUnits || deleteCount > bounds.pendingUnits) throw new DraftLimit()
+      remove(Array.from({ length: deleteCount }, (_, index) => idList.at(from + index)))
+      insertAt(idList.cursorAt(from, 'left'), normalizeEditorText(insert))
+    }
+  }, now, observe)
 }
 
 export function prepareSubmission(

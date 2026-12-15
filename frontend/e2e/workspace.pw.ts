@@ -327,3 +327,93 @@ test('exports a pending draft and recovers it after losing the socket in the sam
   // bucket, so allow one 12-second refill plus the reconnect delay.
   await expect(editor(page)).toContainText('Keep this draft', { timeout: 20_000 })
 })
+
+test('undoes a typed word including its first letter, then redoes it', async ({ page }) => {
+  await useAccount(page, 'formatting')
+  await createDocument(page, 'Word history.md')
+  await expect(editor(page)).toHaveAttribute('contenteditable', 'true', { timeout: 20_000 })
+  await editor(page).focus()
+  await page.keyboard.type('word', { delay: 40 })
+  await expect(editor(page)).toHaveText('word')
+  await page.keyboard.press('Control+z')
+  await expect(editor(page)).toHaveText('')
+  await page.keyboard.press('Control+Shift+Z')
+  await expect(editor(page)).toHaveText('word')
+  await expect(page.getByText('Synced', { exact: true })).toBeVisible()
+  await page.reload()
+  await expect(editor(page)).toHaveText('word', { timeout: 20_000 })
+})
+
+test('keeps real Chromium IME composition intact across own receipts and a peer edit', async ({ page, browser }) => {
+  test.setTimeout(75_000)
+  await useAccount(page, 'owner')
+  let incoming = 0
+  await page.routeWebSocket(url => url.pathname.startsWith('/ws/v2/documents/'), socket => {
+    const server = socket.connectToServer()
+    server.onMessage(data => {
+      if (typeof data === 'string' && JSON.parse(data).type === 'committed') incoming++
+      socket.send(data)
+    })
+  })
+  const title = `Composition-${crypto.randomUUID().slice(0, 8)}.md`
+  await createDocument(page, title)
+  await expect(editor(page)).toHaveAttribute('contenteditable', 'true', { timeout: 20_000 })
+  const context = await browser.newContext({ baseURL: new URL(page.url()).origin, ignoreHTTPSErrors: true })
+  try {
+    const peer = await context.newPage()
+    const username = await useAccount(peer, 'editor')
+    await page.getByRole('button', { name: 'Share', exact: true }).click()
+    const sharing = dialog(page, `Share ${title}`)
+    await sharing.getByLabel('Username').fill(username)
+    await sharing.getByLabel('Access', { exact: true }).selectOption('editor')
+    await sharing.getByRole('button', { name: 'Share', exact: true }).click()
+    await expect(sharing.getByText('Access updated.')).toBeVisible()
+    await sharing.getByRole('button', { name: 'Close dialog' }).click()
+    await peer.reload()
+    await peer.getByRole('region', { name: 'Shared with me' }).getByRole('button', { name: new RegExp(title) }).click()
+    await expect(editor(peer)).toHaveAttribute('contenteditable', 'true', { timeout: 20_000 })
+
+    const cdp = await page.context().newCDPSession(page)
+    await editor(page).focus()
+    await cdp.send('Input.imeSetComposition', { text: 'に', selectionStart: 1, selectionEnd: 1 })
+    await expect(editor(page)).toHaveText('に')
+    await expect(editor(peer)).toHaveText('に')
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible()
+    await cdp.send('Input.imeSetComposition', { text: '日本', selectionStart: 2, selectionEnd: 2 })
+    await expect(editor(peer)).toHaveText('日本')
+    await expect(page.getByText('Synced', { exact: true })).toBeVisible()
+
+    const before = incoming
+    await editor(peer).focus()
+    await peer.keyboard.press('Control+Home')
+    await peer.keyboard.insertText('!')
+    await expect.poll(() => incoming).toBeGreaterThan(before)
+    await expect(editor(page)).toHaveText('日本')
+    await editor(page).focus()
+    await cdp.send('Input.insertText', { text: '日本語' })
+    await expect(editor(page)).toHaveText('!日本語')
+    await expect(editor(peer)).toHaveText('!日本語')
+    await page.keyboard.press('Control+z')
+    await expect(editor(page)).toHaveText('!日本')
+    await expect(editor(peer)).toHaveText('!日本')
+
+    await editor(page).focus()
+    await page.keyboard.press('Control+End')
+    await page.keyboard.insertText('\nnext')
+    const lines = (target: Page) => editor(target).locator('.cm-line')
+    await expect(lines(peer)).toHaveText(['!日本', 'next'])
+    await page.keyboard.press('Control+Home')
+    await page.keyboard.press('Control+Alt+ArrowDown')
+    await editor(peer).focus()
+    await peer.keyboard.press('Control+Home')
+    await peer.keyboard.insertText('>')
+    await expect(lines(page)).toHaveText(['>!日本', 'next'])
+    await editor(page).focus()
+    await page.keyboard.insertText('x')
+    await expect(lines(peer)).toHaveText(['x>!日本', 'xnext'])
+    await page.keyboard.press('Control+z')
+    await expect(lines(peer)).toHaveText(['>!日本', 'next'])
+  } finally {
+    await context.close()
+  }
+})

@@ -1,6 +1,6 @@
 import {
   bounds, decodeFrame, encodeFrame, PresenceProtocolError, ProtocolError,
-  type ClientFrame, type ServerFrame, type WireId,
+  type ClientFrame, type Operation, type ServerFrame, type WireId,
 } from '../protocol/v2'
 import {
   beginRecovery,
@@ -9,8 +9,11 @@ import {
   installConsistentBaseline,
   prepareSubmission,
   queueLocalChanges,
+  queueLocalOperations,
   receiveCommitted,
+  type DurableDocument,
   type DurableState,
+  type LocalOperationBuilder,
 } from './durableState'
 import type { LocalChange } from './reconcile'
 import { knownCursor, PeerPresenceTracker, type PeerPresence } from './peerPresence'
@@ -19,6 +22,30 @@ import { SyncStage } from './syncStage'
 type Socket = Pick<WebSocket, 'readyState' | 'onopen' | 'onmessage' | 'onerror' | 'onclose' | 'send' | 'close'>
   & Partial<Pick<WebSocket, 'bufferedAmount'>>
 type Timer = ReturnType<typeof setTimeout>
+type Commit = Extract<ServerFrame, { type: 'committed' }>
+type ObserveEdit = (document: DurableDocument, op: Operation) => void
+
+function sameVisibleIds(before: DurableDocument, after: DurableDocument): boolean {
+  if (before.text !== after.text) return false
+  if (before.idList === after.idList) return true
+  // Ignore tombstones, and normalize adjacent runs independent of tree layout.
+  const visible = ({ idList }: DurableDocument) => {
+    const runs: { bunchId: string; startCounter: number; count: number }[] = []
+    for (const { bunchId, startCounter, count, isDeleted } of idList.save()) {
+      if (isDeleted || count === 0) continue
+      const last = runs.at(-1)
+      if (last?.bunchId === bunchId && last.startCounter + last.count === startCounter) last.count += count
+      else runs.push({ bunchId, startCounter, count })
+    }
+    return runs
+  }
+  const left = visible(before)
+  const right = visible(after)
+  return left.length === right.length && left.every((run, i) => {
+    const other = right[i]!
+    return run.bunchId === other.bunchId && run.startCounter === other.startCounter && run.count === other.count
+  })
+}
 
 export interface DurableSyncOptions {
   documentId: string
@@ -69,6 +96,12 @@ export class DurableSyncClient {
   private selection: { anchor: WireId | null; head: WireId | null } | null = null
   private presenceTimer: Timer | undefined
   private lastPresence = -Infinity
+  private composing = false
+  private compositionBuffer: Commit[] = []
+  private compositionBytes = 0
+  private compositionWatch: Timer | undefined
+  private deferredReconnect = false
+  private detachedDraft: string | null = null
 
   constructor(options: DurableSyncOptions) {
     if (!UUID.test(options.documentId)) throw new Error('Invalid document identifier')
@@ -93,6 +126,7 @@ export class DurableSyncClient {
   }
 
   get state(): DurableState { return this.current }
+  get hasDetachedDraft(): boolean { return this.detachedDraft !== null }
   get hasInstalledBaseline(): boolean { return this.hasBaseline }
   get editable(): boolean {
     return this.hasBaseline && !this.disposed && !this.closingIdentity && !this.stopped
@@ -106,14 +140,53 @@ export class DurableSyncClient {
     this.open()
   }
 
-  apply(changes: readonly LocalChange[]): boolean {
+  apply(changes: readonly LocalChange[], observe?: ObserveEdit, expected?: string): boolean {
+    return this.applyEdit(queueLocalChanges, changes, observe, expected)
+  }
+
+  compensate(build: LocalOperationBuilder, observe: ObserveEdit): boolean {
+    return this.applyEdit(queueLocalOperations, build, observe)
+  }
+
+  private applyEdit<T>(
+    queue: (state: DurableState, input: T, now: number, observe?: ObserveEdit) => ReturnType<typeof queueLocalChanges>,
+    input: T, observe?: ObserveEdit, expected?: string,
+  ): boolean {
     if (!this.editable) return false
-    const result = queueLocalChanges(this.current, changes, this.now())
-    if (result.accepted) {
-      this.update(result.state)
-      this.flush()
+    const result = queue(this.current, input, this.now(), observe)
+    if (!result.accepted || (expected !== undefined && result.state.local.text !== expected)) return false
+    this.update(result.state)
+    this.flush()
+    return true
+  }
+
+  beginComposition(): void {
+    if (this.composing || this.disposed) return
+    this.composing = true
+    if (this.syncWatch !== undefined || this.reconnect !== undefined) this.scheduleReconnect('composition_recovery')
+  }
+
+  endComposition(): void {
+    if (!this.composing) return
+    this.composing = false
+    const events = this.compositionBuffer
+    this.clearCompositionBuffer()
+    if (this.deferredReconnect) {
+      this.deferredReconnect = false
+      if (!this.stopped && !this.disposed) this.open()
+      return
     }
-    return result.accepted
+    const generation = this.current.generation
+    for (const event of events) {
+      if (this.current.phase !== 'ready') break
+      this.commit(receiveCommitted(this.current, generation, event, this.now()))
+    }
+    this.flush()
+  }
+
+  preserveCompositionDraft(text: string): void {
+    this.detachedDraft = text
+    this.stop('composition_draft')
   }
 
   setSelection(anchor: number, head: number): void {
@@ -127,11 +200,13 @@ export class DurableSyncClient {
   }
 
   exportDraft(): { text: string; unsynced: boolean } {
-    return { text: this.current.local.text, unsynced: this.current.pending.length !== 0 }
+    return { text: this.detachedDraft ?? this.current.local.text,
+      unsynced: this.detachedDraft !== null || this.current.pending.length !== 0 }
   }
 
   retryNow(): void {
-    if (this.disposed || this.closingIdentity) return
+    if (this.disposed || this.closingIdentity || this.detachedDraft !== null) return
+    if (this.composing) { this.scheduleReconnect(); return }
     this.stopped = false
     clearTimeout(this.reconnect)
     this.reconnect = undefined
@@ -167,6 +242,7 @@ export class DurableSyncClient {
       const draft = this.exportDraft()
       if (this.disposed) return draft
       this.disconnect()
+      this.detachedDraft = null
       this.session = null
       this.selection = null
       this.hasBaseline = false
@@ -200,7 +276,7 @@ export class DurableSyncClient {
   private update(state: DurableState): void {
     const changed = this.current.local !== state.local
     this.current = state
-    const dirty = state.pending.length > 0
+    const dirty = this.detachedDraft !== null || state.pending.length > 0
     if (dirty !== this.warningInstalled) {
       if (dirty) this.unloadTarget?.addEventListener('beforeunload', this.warnUnload)
       else this.unloadTarget?.removeEventListener('beforeunload', this.warnUnload)
@@ -321,11 +397,7 @@ export class DurableSyncClient {
             this.watchSync(ACTIVE_SYNC_TIMEOUT)
           }
         } else if (frame.type === 'committed' && this.hasBaseline && this.syncWatch === undefined) {
-          const next = receiveCommitted(this.current, generation, frame, this.now())
-          this.update(next)
-          if (next.phase === 'recovering') this.requestRecovery()
-          else if (next.phase === 'blocked' && next.reason === 'replay_failed') this.stop('replay_failed')
-          else this.flush()
+          this.receiveLiveCommit(frame, generation, raw)
         } else throw new ProtocolError('Unexpected synchronization frame')
         return
       case 'submission_result': {
@@ -353,6 +425,43 @@ export class DurableSyncClient {
       case 'pong':
         return
     }
+  }
+
+  private receiveLiveCommit(event: Commit, generation: number, raw: string): void {
+    // Keeping every visible ID in place also keeps selection and composition anchors in place.
+    // Once an event is buffered, a later own echo must wait behind it.
+    if (event.seq <= this.current.lastSeq) return
+    if (!this.compositionBuffer.length) {
+      const next = receiveCommitted(this.current, generation, event, this.now())
+      if (!this.composing || next.lastSeq !== event.seq || sameVisibleIds(this.current.local, next.local)) {
+        this.commit(next)
+        return
+      }
+    }
+    const bytes = new TextEncoder().encode(raw).length
+    const last = this.compositionBuffer.at(-1)?.seq ?? this.current.lastSeq
+    if (event.seq !== last + 1 || this.compositionBuffer.length >= 128
+        || this.compositionBytes + bytes > 2 * 1024 * 1024) {
+      this.scheduleReconnect('composition_recovery')
+      return
+    }
+    this.compositionBuffer.push(event)
+    this.compositionBytes += bytes
+    this.compositionWatch ??= setTimeout(() => this.scheduleReconnect('composition_recovery'), 5_000)
+  }
+
+  private commit(next: DurableState): void {
+    this.update(next)
+    if (next.phase === 'recovering') this.requestRecovery()
+    else if (next.phase === 'blocked' && next.reason === 'replay_failed') this.stop('replay_failed')
+    else this.flush()
+  }
+
+  private clearCompositionBuffer(): void {
+    clearTimeout(this.compositionWatch)
+    this.compositionWatch = undefined
+    this.compositionBuffer = []
+    this.compositionBytes = 0
   }
 
   private accessChanged(): void {
@@ -432,6 +541,7 @@ export class DurableSyncClient {
   }
 
   private disconnect(): void {
+    this.clearCompositionBuffer()
     clearTimeout(this.retry)
     clearTimeout(this.syncWatch)
     clearTimeout(this.presenceTimer)
@@ -448,11 +558,17 @@ export class DurableSyncClient {
 
   private scheduleReconnect(reason = 'disconnected', canEdit = this.current.canEdit): void {
     this.disconnect()
-    if (this.disposed || this.closingIdentity || this.stopped || this.reconnect !== undefined) return
+    if (this.disposed || this.closingIdentity || this.stopped) return
+    if (this.composing) {
+      clearTimeout(this.reconnect)
+      this.reconnect = undefined
+      this.deferredReconnect = true
+    } else if (this.reconnect !== undefined) return
     this.update({
       ...this.current, phase: 'recovering', reason, canEdit,
       recoverySince: this.current.recoverySince ?? this.now(),
     })
+    if (this.composing) return
     const interval = Math.min(5_000, 250 * 2 ** Math.min(this.reconnectAttempt++, 5))
     const jitter = Math.min(5_000, interval * (0.8 + 0.4 * this.random()))
     this.reconnect = setTimeout(() => {

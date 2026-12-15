@@ -1,10 +1,12 @@
 import { defaultKeymap } from '@codemirror/commands'
 import { markdown } from '@codemirror/lang-markdown'
-import { Annotation, Compartment, EditorState, StateEffect, StateField, Transaction } from '@codemirror/state'
-import { Decoration, EditorView, WidgetType, keymap } from '@codemirror/view'
+import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction } from '@codemirror/state'
+import { Decoration, EditorView, WidgetType, drawSelection, keymap } from '@codemirror/view'
 import { readCsrfToken } from '../workspace/api'
 import { DurableSyncClient } from './durableSyncClient'
-import type { DurableState } from './durableState'
+import { captureSelection, restoreSelection } from './anchoredSelection'
+import { LocalHistory, recordInverse } from './localHistory'
+import type { DurableDocument, DurableState } from './durableState'
 import { linkAtSelection, liveMarkdown } from './liveMarkdown'
 import type { PeerPresence } from './peerPresence'
 import type { LocalChange } from './reconcile'
@@ -92,10 +94,10 @@ export function markdownChange(previous: string, next: string) {
 interface EditorOptions {
   parent: HTMLElement
   documentId: string
-  onState: (state: DurableState, installed: boolean) => void
+  onState: (state: DurableState, installed: boolean, detached: boolean) => void
   onPresence: (peers: readonly PresentedPeer[]) => void
   onLink: (url: string | null) => void
-  onEditRejected: () => void
+  onEditRejected: (message?: string) => void
 }
 
 export interface DocumentEditor {
@@ -109,6 +111,11 @@ export interface DocumentEditor {
 export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
   const access = new Compartment()
   const appearance = new Compartment()
+  const history = new LocalHistory()
+  let rendered: DurableDocument
+  let identity: string
+  let composing = false
+  let compositionEnd: ReturnType<typeof setTimeout> | undefined
   let disposed = false
   let renderQueued = false
   let editable = false
@@ -123,8 +130,8 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
     renderQueued = true
     queueMicrotask(() => {
       renderQueued = false
-      if (disposed || view.composing) return
-      const change = markdownChange(view.state.doc.toString(), client.state.local.text)
+      if (disposed || composing) return
+      const local = client.state.local
       const effects: StateEffect<unknown>[] = []
       if (editable !== client.editable) {
         editable = client.editable
@@ -134,8 +141,18 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
         paintedPeers = peers
         effects.push(presentPeers.of(peers))
       }
-      if (change || effects.length) {
-        view.dispatch({ changes: change, effects, annotations: [remoteUpdate.of(true), Transaction.addToHistory.of(false)] })
+      const draft = client.hasDetachedDraft
+      const changed = !draft && rendered !== local
+      const selection = changed ? restoreSelection(local.idList, captureSelection(rendered.idList, view.state.selection)) : undefined
+      const changes = changed ? markdownChange(view.state.doc.toString(), local.text) : undefined
+      if (changes) history.breakTyping()
+      if (changed) rendered = local
+      if (changes || effects.length || (selection && !selection.eq(view.state.selection))) {
+        view.dispatch({ changes, selection, effects, annotations: [remoteUpdate.of(true), Transaction.addToHistory.of(false)] })
+      }
+      if (changed && (view.state.doc.length !== local.idList.length || view.state.doc.toString() !== local.text)) {
+        client.preserveCompositionDraft(view.state.doc.toString())
+        return
       }
       if (!didFocus && client.hasInstalledBaseline) {
         didFocus = true
@@ -151,7 +168,15 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
     origin: location.origin,
     onState: state => {
       if (disposed) return
-      options.onState(state, client.hasInstalledBaseline)
+      if (state.bunchId !== identity) {
+        identity = state.bunchId
+        history.clear()
+      }
+      if (client.hasInstalledBaseline && state.phase !== 'recovering' && state.generation !== historyGeneration) {
+        history.reconcile(state.local)
+        historyGeneration = state.generation
+      }
+      options.onState(state, client.hasInstalledBaseline, client.hasDetachedDraft)
       queueRender()
     },
     onPresence: rows => {
@@ -163,6 +188,44 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
     },
   })
 
+  rendered = client.state.local
+  identity = client.state.bunchId
+  let historyGeneration = client.state.generation
+
+  function runHistory(direction: 'undo' | 'redo'): boolean {
+    if (composing || !client.editable || rendered !== client.state.local) return true
+    const result = history.move(direction, captureSelection(rendered.idList, view.state.selection),
+      (build, observe) => client.compensate(build, observe))
+    if (result === 'blocked') options.onEditRejected('That history action could not be applied. Your draft and history are still available.')
+    else if (result) {
+      const local = client.state.local
+      const changes = markdownChange(view.state.doc.toString(), local.text)
+      const selection = restoreSelection(local.idList, result)
+      rendered = local
+      view.dispatch({ changes, selection, scrollIntoView: true,
+        annotations: [remoteUpdate.of(true), Transaction.addToHistory.of(false)] })
+    }
+    return true
+  }
+
+  function startComposition() {
+    clearTimeout(compositionEnd)
+    composing = true
+    history.breakTyping()
+    client.beginComposition()
+  }
+
+  function endComposition() {
+    clearTimeout(compositionEnd)
+    // CodeMirror may still dispatch the final DOM mutation after compositionend.
+    compositionEnd = setTimeout(() => {
+      if (disposed) return
+      composing = false
+      client.endComposition()
+      queueRender()
+    }, 0)
+  }
+
   const view = new EditorView({
     parent: options.parent,
     state: EditorState.create({ extensions: [
@@ -172,12 +235,30 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
       peerDecorations,
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ 'aria-label': 'Markdown editor', spellcheck: 'true', tabindex: '0' }),
+      EditorState.allowMultipleSelections.of(true),
+      drawSelection(),
+      Prec.highest(keymap.of([
+        { key: 'Mod-z', run: () => runHistory('undo'), shift: () => runHistory('redo') },
+        { key: 'Mod-y', run: () => runHistory('redo') },
+      ])),
       keymap.of(defaultKeymap),
-      EditorView.domEventHandlers({ compositionend: () => { setTimeout(queueRender, 0) } }),
+      Prec.highest(EditorView.domEventHandlers({
+        compositionstart: startComposition,
+        compositionend: endComposition,
+        blur: () => { if (composing) endComposition() },
+        beforeinput: event => {
+          if (event.inputType === 'historyUndo' || event.inputType === 'historyRedo') {
+            return runHistory(event.inputType === 'historyUndo' ? 'undo' : 'redo')
+          }
+          return false
+        },
+      })),
       EditorView.updateListener.of(update => {
+        if (update.selectionSet && !update.docChanged
+            && update.transactions.some(tr => !tr.annotation(remoteUpdate))) history.breakTyping()
         if (update.selectionSet || update.docChanged) {
           const { anchor, head } = update.state.selection.main
-          client.setSelection(anchor, head)
+          if (!client.hasDetachedDraft) client.setSelection(anchor, head)
           options.onLink(linkAtSelection(update.state))
         }
       }),
@@ -189,11 +270,29 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
           transaction.changes.iterChanges((from, to, destination, _, inserted) => {
             changes.push({ from: destination, deleteCount: to - from, insert: inserted.toString() })
           })
-          if (client.state.local.text !== transaction.startState.doc.toString() || !client.apply(changes)) {
+          const expected = transaction.newDoc.toString()
+          const effects: Parameters<typeof recordInverse>[0] = []
+          const before = client.state.local
+          const accepted = before.text === transaction.startState.doc.toString()
+            && client.apply(changes, (document, op) => recordInverse(effects, document, op), expected)
+          if (!accepted) {
+            if (composing || transaction.isUserEvent('input.type.compose')) {
+              client.preserveCompositionDraft(expected)
+              currentView.update([transaction])
+            }
             options.onEditRejected()
             queueRender()
             return
           }
+          const selection = captureSelection(before.idList, transaction.startState.selection)
+          const change = changes.length === 1 ? changes[0] : undefined
+          const caret = transaction.startState.selection
+          const typing = !composing && transaction.isUserEvent('input.type') && change?.deleteCount === 0
+            && caret.ranges.length === 1 && caret.main.empty && caret.main.head === change.from
+            && /^[\p{L}\p{N}\p{M}_]+$/u.test(change.insert)
+            ? { from: change.from, end: change.from + change.insert.length, at: performance.now() } : undefined
+          history.record(effects, selection, typing)
+          rendered = client.state.local
         }
         currentView.update([transaction])
       }
@@ -202,7 +301,7 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
   client.start()
 
   return {
-    dispose() { disposed = true; client.dispose(); view.destroy() },
+    dispose() { disposed = true; clearTimeout(compositionEnd); client.dispose(); view.destroy() },
     exportDraft: () => client.exportDraft(),
     retry: () => client.retryNow(),
     abandon: async () => { await client.abandon(await readCsrfToken()) },

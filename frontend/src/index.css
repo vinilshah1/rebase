@@ -202,6 +202,8 @@
 .rb-editor-live { font-size: 1.125rem; line-height: 1.875rem; }
 .rb-editor-source { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: .9375rem; line-height: 1.5rem; }
 .rb-editor .cm-content ::selection { background: var(--rb-selected); color: var(--rb-text); }
+.rb-editor .cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--rb-selected); }
+.rb-editor .cm-editor .cm-cursor { border-left-color: var(--rb-text); }
 .rb-md-h1 { font-size: 2.25rem; line-height: 2.75rem; font-weight: 550; letter-spacing: -.03em; }
 .rb-md-h2 { font-size: 1.5rem; line-height: 2rem; font-weight: 550; letter-spacing: -.02em; }
 .rb-md-h3 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 550; }

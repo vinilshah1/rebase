@@ -8,9 +8,9 @@ import { mountDocumentEditor, type DocumentEditor, type WritingMode } from './do
 import type { DurableState } from './durableState'
 import { downloadMarkdown, hasUnpairedSurrogate } from './markdownExport'
 
-type SessionInfo = Pick<DurableState, 'phase' | 'reason' | 'canEdit'> & { installed: boolean; pending: number }
+type SessionInfo = Pick<DurableState, 'phase' | 'reason' | 'canEdit'> & { installed: boolean; pending: number; detached: boolean }
 interface Person { presenceId: string; displayName: string; slot: string }
-const opening: SessionInfo = { phase: 'recovering', reason: null, canEdit: false, installed: false, pending: 0 }
+const opening: SessionInfo = { phase: 'recovering', reason: null, canEdit: false, installed: false, pending: 0, detached: false }
 
 function syncText(info: SessionInfo): string {
   if (info.reason === 'access_revoked' || info.reason === 'permission_denied') return 'Access removed'
@@ -62,7 +62,7 @@ export function WritingPanel({ document: doc, tools, onDirty }: {
   const [menu, setMenu] = useState(false)
   const [dialog, setDialog] = useState<'share' | 'restart' | null>(null)
   const [restarting, setRestarting] = useState(false)
-  const dirty = info.pending > 0
+  const dirty = info.pending > 0 || info.detached
   const accessLost = info.reason === 'access_revoked' || info.reason === 'permission_denied'
 
   useEffect(() => {
@@ -70,20 +70,20 @@ export function WritingPanel({ document: doc, tools, onDirty }: {
     const view = mountDocumentEditor({
       documentId: doc.id,
       parent: body.current,
-      onState(state, installed) {
+      onState(state, installed, detached) {
         const next: SessionInfo = {
           phase: state.phase, reason: state.reason, canEdit: state.canEdit,
-          pending: state.pending.length, installed,
+          pending: state.pending.length, installed, detached,
         }
-        onDirty(next.pending > 0)
+        onDirty(next.pending > 0 || detached)
         if (!next.pending) setStalled(false)
         setInfo(previous => previous.phase === next.phase && previous.reason === next.reason
           && previous.canEdit === next.canEdit && previous.pending === next.pending
-          && previous.installed === next.installed ? previous : next)
+          && previous.installed === next.installed && previous.detached === next.detached ? previous : next)
       },
       onPresence: setPeers,
       onLink: setLink,
-      onEditRejected: () => setFeedback('That edit could not be applied. Your draft is still available.'),
+      onEditRejected: message => setFeedback(message ?? 'That edit could not be applied. Your draft is still available.'),
     })
     editor.current = view
     return () => {

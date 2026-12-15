@@ -5,6 +5,7 @@ import {
 } from '../protocol/v2'
 import { DurableSyncClient, type DurableSyncOptions } from './durableSyncClient'
 import type { PeerPresence } from './peerPresence'
+import { applyDurableOperation } from './durableState'
 
 const DOCUMENT = '11111111-1111-4111-8111-111111111111'
 const TAB = '22222222-2222-4222-8222-222222222222'
@@ -383,4 +384,130 @@ describe('durable websocket synchronization', () => {
     expect(client.exportDraft()).toEqual({ text: '', unsynced: false })
     client.dispose()
   })
+})
+
+describe('ordered IME reconciliation', () => {
+  it('consumes safe own echoes, then buffers a disruptive commit and all later echoes', () => {
+    const { client, sockets } = harness()
+    const socket = sockets[0]!
+    session(socket)
+    full(socket)
+    client.beginComposition()
+    client.apply(insert(0, 'あ'))
+    const first = submitted(socket)
+    socket.message({ type: 'committed', seq: 1, op: first.op, ownReceipt: { opId: first.opId, submissionSeq: first.submissionSeq } })
+    expect(client.state.lastSeq).toBe(1)
+    expect(client.state.head).toBeNull()
+    expect(client.state.local.text).toBe('あ')
+
+    client.apply(insert(1, 'い'))
+    const second = submitted(socket)
+    socket.message({ type: 'committed', seq: 2, op: { kind: 'insert', beforeId: null,
+      newId: { bunchId: BUNCH, counter: 0 }, count: 1, contentB64: encodeText('!') } })
+    socket.message({ type: 'committed', seq: 3, op: second.op, ownReceipt: { opId: second.opId, submissionSeq: second.submissionSeq } })
+    expect(client.state.lastSeq).toBe(1)
+    expect(client.state.head?.opId).toBe(second.opId)
+    expect(client.state.local.text).toBe('あい')
+    client.endComposition()
+    expect(client.state.lastSeq).toBe(3)
+    expect(client.state.head).toBeNull()
+    expect(client.state.confirmed.text).toBe('!あい')
+    expect(client.state.local.text).toBe('!あい')
+    client.dispose()
+  })
+
+  it.each(['timeout', 'frame count', 'byte limit'])('keeps composing offline on %s and reconnects only after end', limit => {
+    const { client, sockets } = harness()
+    const socket = sockets[0]!
+    session(socket)
+    full(socket)
+    client.beginComposition()
+    client.apply(insert(0, 'draft'))
+    const head = submitted(socket)
+    const remote = (seq: number): ServerFrame => ({
+      type: 'committed', seq, op: { kind: 'insert', beforeId: null,
+        newId: { bunchId: BUNCH, counter: seq }, count: 1, contentB64: encodeText('!') },
+    })
+    if (limit === 'timeout') {
+      socket.message(remote(1))
+      vi.advanceTimersByTime(5_000)
+    } else if (limit === 'frame count') {
+      for (let seq = 1; seq <= 129; seq++) socket.message(remote(seq))
+    } else {
+      for (let seq = 1; seq <= 18; seq++) {
+        socket.raw(encodeFrame(remote(seq), 'server') + ' '.repeat(125_000))
+      }
+    }
+    expect(socket.readyState).toBe(3)
+    expect(client.state.lastSeq).toBe(0)
+    expect(client.apply(insert(5, '!'))).toBe(true)
+    vi.advanceTimersByTime(5_000)
+    expect(sockets).toHaveLength(1)
+    expect(client.exportDraft()).toEqual({ text: 'draft!', unsynced: true })
+    client.endComposition()
+    const next = sockets[1]!
+    session(next, true)
+    expect(next.sent[0]).toMatchObject({ type: 'hello', lastSeq: 0, head: { opId: head.opId } })
+    client.dispose()
+  })
+
+  it('retains the actual composing draft after an input exceeds the optimistic queue', () => {
+    const { client, sockets } = harness()
+    session(sockets[0]!)
+    full(sockets[0]!)
+    client.beginComposition()
+    const rawDraft = '界'.repeat(20_001)
+    expect(client.apply(insert(0, rawDraft))).toBe(false)
+    client.preserveCompositionDraft(rawDraft)
+    client.endComposition()
+    expect(client.state.phase).toBe('blocked')
+    expect(client.state.local.text).toBe('')
+    expect(client.exportDraft()).toEqual({ text: rawDraft, unsynced: true })
+    vi.advanceTimersByTime(10_000)
+    expect(sockets).toHaveLength(1)
+    client.dispose()
+  })
+})
+
+it('measures mixed typing and backspace at 400 ms RTT without violating replay invariants', () => {
+  const { client, sockets } = harness()
+  const socket = sockets[0]!
+  session(socket)
+  full(socket)
+  let seq = 0
+  let sent = 0
+  let peakPending = 0
+  const send = socket.send.bind(socket)
+  socket.send = raw => {
+    send(raw)
+    const frame = socket.sent.at(-1)
+    if (frame?.type !== 'submit') return
+    sent++
+    setTimeout(() => {
+      socket.message({ type: 'committed', seq: ++seq, op: frame.op,
+        ownReceipt: { opId: frame.opId, submissionSeq: frame.submissionSeq } })
+    }, 400)
+  }
+  let expected = ''
+  for (let i = 0; i < 100; i++) {
+    const deleting = i % 5 === 4
+    const from = expected.length - Number(deleting)
+    expect(client.apply([{ from, deleteCount: Number(deleting), insert: deleting ? '' : 'x' }])).toBe(true)
+    expected = expected.slice(0, from) + (deleting ? '' : 'x')
+    peakPending = Math.max(peakPending, client.state.pending.length)
+    expect(client.state.local.text).toBe(expected)
+    expect(client.state.local.idList.length).toBe(expected.length)
+    expect(client.state.confirmed.idList.length).toBe(client.state.confirmed.text.length)
+    const replayed = client.state.pending.reduce(applyDurableOperation, client.state.confirmed)
+    expect(replayed.text).toBe(expected)
+    expect(replayed.idList.save()).toEqual(client.state.local.idList.save())
+    vi.advanceTimersByTime(80)
+  }
+  vi.advanceTimersByTime(60_000)
+  expect(client.state.pending).toHaveLength(0)
+  expect(client.state.local.text).toBe(expected)
+  expect(client.state.confirmed.text).toBe(expected)
+  expect(client.state.confirmed.knownIds).toBe(80)
+  console.info({ rttMs: 400, transactions: 100, sent, peakPending, visible: expected.length, known: client.state.confirmed.knownIds })
+  client.dispose()
 })
