@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { errorMessage, type DocumentDetail } from '../workspace/api'
 import { Icon } from '../workspace/Brand'
-import { Modal } from '../workspace/Modal'
+import { Menu } from '../workspace/Menu'
+import { DialogLayer, Modal } from '../workspace/Modal'
 import { ShareDialog } from '../workspace/ShareDialog'
 import { mountDocumentEditor, type DocumentEditor, type WritingMode } from './documentEditor'
 import type { DurableState } from './durableState'
@@ -17,7 +18,10 @@ function syncText(info: SessionInfo): string {
   if (info.phase === 'blocked') return 'Editing paused'
   if (info.phase === 'read_only') return 'View only'
   if (info.reason === 'temporarily_unavailable') return 'Document temporarily unavailable'
-  if (info.phase === 'recovering') return info.installed ? 'Reconnecting' : 'Opening document…'
+  if (info.phase === 'recovering') {
+    if (info.reason === 'resync' || info.reason === 'composition_recovery') return 'Recovering document'
+    return info.installed ? 'Reconnecting' : 'Opening document…'
+  }
   return info.pending ? 'Saving changes' : 'Synced'
 }
 
@@ -27,24 +31,27 @@ function initials(name: string): string {
 }
 
 function People({ peers }: { peers: readonly Person[] }) {
-  const [open, setOpen] = useState(false)
-  if (!peers.length) return null
-  return <div className="rb-people" onKeyDown={event => {
-    if (event.key === 'Escape' && open) { event.stopPropagation(); setOpen(false) }
-  }}>
-    <button type="button" className="rb-people-button" onClick={() => setOpen(!open)} aria-expanded={open}
-      aria-label={`${peers.length} ${peers.length === 1 ? 'person' : 'people'} in the document`}>
-      {peers.slice(0, 3).map(peer => <span key={peer.presenceId} title={peer.displayName}
-        className={`rb-initials rb-peer-${peer.slot}`}>{initials(peer.displayName)}</span>)}
-      {peers.length > 3 && <small>+{peers.length - 3}</small>}
-    </button>
-    {open && <ul className="rb-menu rb-people-list" aria-label="People in the document">
-      {peers.map(peer => <li key={peer.presenceId}><span className={`rb-initials rb-peer-${peer.slot}`}>{initials(peer.displayName)}</span>{peer.displayName}</li>)}
-    </ul>}
+  return <div className="rb-people">
+    {peers.length > 0 && <>
+      <button type="button" className="rb-people-button" popoverTarget="people"
+        aria-label={`${peers.length} ${peers.length === 1 ? 'person' : 'people'} in the document`}>
+        {peers.slice(0, 3).map(peer => <span key={peer.presenceId} title={peer.displayName}
+          className={`rb-initials rb-peer-${peer.slot}`}>{initials(peer.displayName)}</span>)}
+        {peers.length > 3 && <small>+{peers.length - 3}</small>}
+      </button>
+      <Menu id="people" label="People in the document">
+        <ul className="rb-people-list">
+          {peers.map(peer => <li key={peer.presenceId}><span className={`rb-initials rb-peer-${peer.slot}`}>{initials(peer.displayName)}</span>{peer.displayName}</li>)}
+        </ul>
+      </Menu>
+    </>}
   </div>
 }
 
-export function WritingPanel({ document: doc, tools, onDirty }: {
+export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, leave }: {
+  focus: boolean
+  setFocus: (active: boolean) => void
+  leave: () => void
   document: DocumentDetail
   tools: HTMLElement | null
   onDirty: (dirty: boolean) => void
@@ -52,14 +59,13 @@ export function WritingPanel({ document: doc, tools, onDirty }: {
   const body = useRef<HTMLDivElement>(null)
   const editor = useRef<DocumentEditor | null>(null)
   const moreButton = useRef<HTMLButtonElement>(null)
-  const moreArea = useRef<HTMLDivElement>(null)
   const [info, setInfo] = useState(opening)
   const [peers, setPeers] = useState<readonly Person[]>([])
   const [link, setLink] = useState<string | null>(null)
   const [mode, setMode] = useState<WritingMode>('live')
   const [feedback, setFeedback] = useState('')
-  const [stalled, setStalled] = useState(false)
-  const [menu, setMenu] = useState(false)
+  const [settling, setSettling] = useState(false)
+  const [age, setAge] = useState(0)
   const [dialog, setDialog] = useState<'share' | 'restart' | null>(null)
   const [restarting, setRestarting] = useState(false)
   const dirty = info.pending > 0 || info.detached
@@ -75,13 +81,17 @@ export function WritingPanel({ document: doc, tools, onDirty }: {
           phase: state.phase, reason: state.reason, canEdit: state.canEdit,
           pending: state.pending.length, installed, detached,
         }
-        onDirty(next.pending > 0 || detached)
-        if (!next.pending) setStalled(false)
+        const pending = next.pending > 0 || detached
+        onDirty(pending)
+        if (pending) setSettling(true)
+        else setAge(0)
         setInfo(previous => previous.phase === next.phase && previous.reason === next.reason
           && previous.canEdit === next.canEdit && previous.pending === next.pending
           && previous.installed === next.installed && previous.detached === next.detached ? previous : next)
       },
-      onPresence: setPeers,
+      onPresence: rows => setPeers(previous => previous.length === rows.length &&
+        previous.every((person, i) => person.presenceId === rows[i]?.presenceId && person.slot === rows[i]?.slot)
+        ? previous : rows),
       onLink: setLink,
       onEditRejected: message => setFeedback(message ?? 'That edit could not be applied. Your draft is still available.'),
     })
@@ -95,18 +105,17 @@ export function WritingPanel({ document: doc, tools, onDirty }: {
 
   useEffect(() => {
     if (!dirty) return
-    const timer = setTimeout(() => setStalled(true), 15_000)
-    return () => clearTimeout(timer)
+    const start = Date.now()
+    const timer = setInterval(() => setAge(Math.floor((Date.now() - start) / 1000)), 1000)
+    return () => clearInterval(timer)
   }, [dirty])
 
+  // Avoid announcing or flashing a successful save between adjacent keystrokes.
   useEffect(() => {
-    if (!menu) return
-    const dismiss = (event: PointerEvent) => {
-      if (event.target instanceof Node && !moreArea.current?.contains(event.target)) setMenu(false)
-    }
-    document.addEventListener('pointerdown', dismiss)
-    return () => document.removeEventListener('pointerdown', dismiss)
-  }, [menu])
+    if (dirty) return
+    const timer = setTimeout(() => setSettling(false), 400)
+    return () => clearTimeout(timer)
+  }, [dirty])
 
   function download() {
     const draft = editor.current?.exportDraft()
@@ -149,54 +158,81 @@ export function WritingPanel({ document: doc, tools, onDirty }: {
   }
 
   function changeMode(next: WritingMode) {
+    editor.current?.focus()
     setMode(next)
     editor.current?.setMode(next)
   }
 
+  function toggleFocus() {
+    setFocus(!focus)
+    editor.current?.focus()
+  }
+
+  const status = settling && info.phase === 'ready' ? 'Saving changes' : syncText(info)
+  const downgrade = info.phase === 'read_only' && doc.role === 'editor'
+  const blocked = info.phase === 'blocked'
+  const reconnecting = info.phase === 'recovering' && (info.installed || (!!info.reason && info.reason !== 'reconnect'))
+  const warning = blocked || downgrade || reconnecting || (dirty && (age >= 15 || !info.canEdit))
+  const problem = accessLost ? 'Your access to this document was removed.'
+    : downgrade ? 'Your access changed to Viewer.'
+    : info.reason === 'document_limit' ? 'Document limit reached. Download a copy to continue in a new document.'
+    : blocked ? 'Rebase couldn’t confirm all your changes.'
+    : dirty ? (age >= 15 ? 'Changes haven’t been saved.' : 'Unsaved changes in this tab.')
+    : 'Trying to restore the connection.'
+  const retryable = reconnecting || (age >= 15 && info.phase === 'ready')
   const toolbar = <>
-    <span className="rb-sync-status" role="status" title={dirty ? `${info.pending} pending ${info.pending === 1 ? 'edit' : 'edits'}` : undefined}>
-      {syncText(info)}
+    <span className="rb-sync-status" role="status" aria-live={warning || info.phase === 'ready' ? 'off' : 'polite'}
+      aria-label={status === 'Synced' ? 'All changes saved to the shared document.' : undefined}>
+      {status === 'Synced' && <Icon name="check" />}<span>{status}</span>
+      {dirty && <small>{info.detached ? 'Local draft' : `${info.pending} pending`} · {age}s</small>}
     </span>
-    <People peers={peers} />
-    {doc.role === 'owner' && !accessLost && <button className="rb-button rb-header-share" type="button"
-      onClick={() => setDialog('share')}>Share</button>}
-    {(!accessLost || dirty) && <div ref={moreArea} className="rb-writing-more" onKeyDown={event => {
-      if (event.key === 'Escape' && menu) { event.stopPropagation(); setMenu(false); moreButton.current?.focus() }
-    }}>
-      <button ref={moreButton} className="rb-icon-button" type="button" aria-label="More document actions"
-        aria-expanded={menu} onClick={() => setMenu(!menu)}><Icon name="more" /></button>
-      {menu && <div className="rb-menu">
-        {doc.role === 'owner' && !accessLost && <button type="button" className="rb-menu-share" onClick={() => {
-          setMenu(false); moreButton.current?.focus(); setDialog('share')
-        }}>Share</button>}
-        <button type="button" onClick={() => { setMenu(false); moreButton.current?.focus(); changeMode(mode === 'live' ? 'source' : 'live') }}>
-          {mode === 'live' ? 'View source' : 'View live Markdown'}
-        </button>
-        <button type="button" onClick={() => { setMenu(false); moreButton.current?.focus(); void copy() }}>Copy Markdown</button>
-        <button type="button" onClick={() => { setMenu(false); moreButton.current?.focus(); download() }}>
-          {accessLost ? 'Download local draft' : 'Download Markdown'}
-        </button>
-        {link && <a href={link} target="_blank" rel="noopener noreferrer" onClick={() => { setMenu(false); moreButton.current?.focus() }}>Open link</a>}
-      </div>}
-    </div>}
+    <div className="rb-actions rb-quiet" aria-hidden={focus} inert={focus}>
+      <People peers={peers} />
+      {doc.role === 'owner' && !accessLost && <button className="rb-button rb-header-share" type="button"
+        onClick={() => setDialog('share')}>Share</button>}
+      {(!accessLost || dirty) && <>
+        <button ref={moreButton} className={`rb-icon-button${mode === 'source' ? ' rb-source-active' : ''}`} type="button" aria-label="More document actions"
+          popoverTarget="writing-actions"><Icon name="more" /></button>
+        <Menu id="writing-actions">
+          {doc.role === 'owner' && !accessLost && <button type="button" className="rb-menu-share" onClick={() => {
+            moreButton.current?.focus(); setDialog('share')
+          }}>Share</button>}
+          <button type="button" onClick={() => changeMode(mode === 'live' ? 'source' : 'live')}>
+            {mode === 'live' ? 'View source' : 'View live Markdown'}
+          </button>
+          <button type="button" onClick={toggleFocus}>Enter focus mode</button>
+          <button type="button" onClick={() => { void copy() }}>Copy Markdown</button>
+          <button type="button" onClick={download}>
+            {accessLost ? 'Download local draft' : 'Download Markdown'}
+          </button>
+          {link && <a href={link} target="_blank" rel="noopener noreferrer">Open link</a>}
+        </Menu>
+      </>}
+    </div>
+    {focus && <button type="button" className="rb-button rb-exit" onClick={toggleFocus}>Exit focus mode</button>}
   </>
 
   return <>
     {tools && createPortal(toolbar, tools)}
-    {(accessLost || info.phase === 'blocked' || (dirty && (stalled || !info.canEdit))) && <div className="rb-draft-notice" role="alert">
-      <p>{accessLost ? 'Your access to this document was removed.' : info.phase === 'blocked'
-        ? 'Rebase couldn’t confirm all your changes.' : 'Your changes haven’t been saved.'}</p>
-      {dirty && <p>Unsaved changes are still in this tab. Download a copy before you leave.</p>}
-      {dirty && <button type="button" className="rb-button" onClick={download}>Download local draft</button>}
-      {!accessLost && (info.reason === 'temporarily_unavailable' || info.phase === 'recovering')
-        && <button type="button" className="rb-button" onClick={() => editor.current?.retry()}>Retry</button>}
-      {!accessLost && info.phase === 'blocked' && dirty && <button type="button" className="rb-button"
-        onClick={() => setDialog('restart')}>Start a fresh editing session</button>}
+    {(warning || feedback) && <div className="rb-messages">
+      {warning && <div className="rb-draft-notice" role={blocked || downgrade || dirty ? 'alert' : 'status'}>
+        <p>{problem}</p>
+        {dirty && (age >= 15 || blocked || downgrade) &&
+          <p>Keep this tab open. Download a copy before you leave.</p>}
+        {dirty && <button type="button" className="rb-button" onClick={download}>Download local draft</button>}
+        {retryable && <button type="button" className="rb-button" onClick={() => editor.current?.retry()}>Retry</button>}
+        {accessLost && <button type="button" className="rb-button" onClick={leave}>Return to workspace</button>}
+        {!accessLost && blocked && dirty && info.reason !== 'document_quarantined' && <button type="button" className="rb-button"
+          onClick={() => setDialog('restart')}>Start a fresh editing session</button>}
+      </div>}
+      {feedback && <div className="rb-editor-feedback"><span role="status">{feedback}</span>
+        <button className="rb-icon-button" aria-label="Dismiss message" onClick={() => setFeedback('')}><Icon name="close" /></button>
+      </div>}
     </div>}
-    {feedback && <p role="status" className="rb-editor-feedback">{feedback}</p>}
     <div ref={body} className={`rb-editor rb-editor-${mode}`} hidden={accessLost && !dirty} />
-    {dialog === 'share' && <ShareDialog id={doc.id} title={doc.title} close={() => setDialog(null)} />}
-    {dialog === 'restart' && <Modal title="Start a fresh editing session?" close={() => setDialog(null)} busy={restarting}>
+    <DialogLayer>
+      {dialog === 'share' ? <ShareDialog id={doc.id} title={doc.title} close={() => setDialog(null)} />
+        : dialog === 'restart' && <Modal title="Start a fresh editing session?" close={() => setDialog(null)} busy={restarting}>
       <p>Download any unsaved changes before closing this editing session.</p>
       {feedback && <p role="status">{feedback}</p>}
       <footer>
@@ -205,5 +241,6 @@ export function WritingPanel({ document: doc, tools, onDirty }: {
         <button type="button" className="rb-button rb-primary" disabled={restarting} onClick={() => { void restart() }}>Start fresh</button>
       </footer>
     </Modal>}
+    </DialogLayer>
   </>
 }

@@ -16,7 +16,7 @@ const palette = ['lake', 'mulberry', 'pine', 'ochre'] as const
 type Slot = typeof palette[number]
 export type WritingMode = 'live' | 'source'
 
-interface PresentedPeer extends PeerPresence { slot: Slot }
+interface PresentedPeer extends PeerPresence { slot: Slot; joined: number }
 const presentPeers = StateEffect.define<readonly PresentedPeer[]>()
 
 class PeerCaret extends WidgetType {
@@ -33,6 +33,11 @@ class PeerCaret extends WidgetType {
     const caret = document.createElement('span')
     caret.className = `rb-peer-caret rb-peer-${this.peer.slot}`
     caret.title = this.peer.displayName
+    const name = document.createElement('span')
+    name.className = 'rb-peer-name'
+    name.dataset.name = this.peer.displayName
+    name.style.animationDelay = Math.min(0, this.peer.joined - performance.now()) + 'ms'
+    caret.append(name)
     caret.setAttribute('aria-hidden', 'true')
     return caret
   }
@@ -44,10 +49,15 @@ const peerDecorations = StateField.define({
     const effect = transaction.effects.find(value => value.is(presentPeers))
     if (!effect?.is(presentPeers)) return previous.map(transaction.changes)
     const documentLength = transaction.newDoc.length
+    const occupied = new Set<number>()
     return Decoration.set(effect.value.flatMap(peer => {
       const anchor = Math.min(peer.anchor, documentLength)
       const head = Math.min(peer.head, documentLength)
-      const caret = Decoration.widget({ widget: new PeerCaret(peer), side: 1 }).range(head)
+      const collision = occupied.has(head)
+      occupied.add(head)
+      const caret = Decoration.widget({
+        widget: new PeerCaret(collision ? { ...peer, joined: -2000 } : peer), side: 1,
+      }).range(head)
       if (anchor === head) return [caret]
       const selection = Decoration.mark({ class: `rb-peer-selection rb-peer-${peer.slot}` })
         .range(Math.min(anchor, head), Math.max(anchor, head))
@@ -57,11 +67,11 @@ const peerDecorations = StateField.define({
   provide: field => EditorView.decorations.from(field),
 })
 
-function assignSlots(peers: readonly PeerPresence[], previous: ReadonlyMap<string, Slot>): PresentedPeer[] {
+function assignSlots(peers: readonly PeerPresence[], previous: ReadonlyMap<string, PresentedPeer>): PresentedPeer[] {
   const used = new Set<Slot>()
   const assigned = new Map<string, Slot>()
   for (const peer of peers) {
-    const slot = previous.get(peer.presenceId)
+    const slot = previous.get(peer.presenceId)?.slot
     if (slot && !used.has(slot)) {
       assigned.set(peer.presenceId, slot)
       used.add(slot)
@@ -72,7 +82,7 @@ function assignSlots(peers: readonly PeerPresence[], previous: ReadonlyMap<strin
     const slot = assigned.get(peer.presenceId)
       ?? (used.has(preferred) ? palette.find(value => !used.has(value)) ?? preferred : preferred)
     used.add(slot)
-    return { ...peer, slot }
+    return { ...peer, slot, joined: previous.get(peer.presenceId)?.joined ?? performance.now() }
   })
 }
 
@@ -101,6 +111,7 @@ interface EditorOptions {
 }
 
 export interface DocumentEditor {
+  focus: () => void
   dispose: () => void
   exportDraft: () => { text: string; unsynced: boolean }
   retry: () => void
@@ -122,7 +133,6 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
   let didFocus = false
   let peers: readonly PresentedPeer[] = []
   let paintedPeers = peers
-  let colors = new Map<string, Slot>()
   const editExtensions = (canEdit: boolean) => [EditorState.readOnly.of(!canEdit), EditorView.editable.of(canEdit)]
 
   function queueRender() {
@@ -181,8 +191,7 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
     },
     onPresence: rows => {
       if (disposed) return
-      peers = assignSlots(rows, colors)
-      colors = new Map(peers.map(peer => [peer.presenceId, peer.slot]))
+      peers = assignSlots(rows, new Map(peers.map(peer => [peer.presenceId, peer])))
       options.onPresence(peers)
       queueRender()
     },
@@ -298,21 +307,38 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
       }
     },
   })
+  // Compensate for the notice area and keep the insertion point above the keyboard.
+  let top = view.scrollDOM.getBoundingClientRect().top
+  const resize = new ResizeObserver(() => {
+    const box = view.scrollDOM.getBoundingClientRect()
+    if (box.top !== top && view.scrollDOM.scrollTop > 0) view.scrollDOM.scrollTop += box.top - top
+    top = box.top
+    if (view.hasFocus && !composing && view.state.selection.main.empty) {
+      const cursor = view.coordsAtPos(view.state.selection.main.head)
+      if (cursor && cursor.bottom > box.bottom) view.scrollDOM.scrollTop += cursor.bottom - box.bottom + 12
+    }
+  })
+  resize.observe(view.scrollDOM)
   client.start()
 
   return {
-    dispose() { disposed = true; clearTimeout(compositionEnd); client.dispose(); view.destroy() },
+    focus: () => view.focus(),
+    dispose() { disposed = true; resize.disconnect(); clearTimeout(compositionEnd); client.dispose(); view.destroy() },
     exportDraft: () => client.exportDraft(),
     retry: () => client.retryNow(),
     abandon: async () => { await client.abandon(await readCsrfToken()) },
     setMode(mode) {
-      const position = view.state.selection.main.head
+      const box = view.scrollDOM.getBoundingClientRect()
+      const head = view.state.selection.main.head
+      const caret = view.coordsAtPos(head)
+      const position = caret && caret.top >= box.top && caret.bottom <= box.bottom
+        ? head : view.posAtCoords({ x: box.left + 4, y: box.top + 8 }) ?? view.viewport.from
       const before = view.coordsAtPos(position)?.top
-      view.dispatch({ effects: appearance.reconfigure(mode === 'live' ? liveMarkdown : []) })
-      if (before !== undefined) view.requestMeasure({
-        read: editor => editor.coordsAtPos(position)?.top,
-        write: (after, editor) => { if (after !== undefined) editor.scrollDOM.scrollTop += after - before },
-      })
+      const effects: StateEffect<unknown>[] = [appearance.reconfigure(mode === 'live' ? liveMarkdown : [])]
+      if (before !== undefined) {
+        effects.push(EditorView.scrollIntoView(position, { y: 'start', yMargin: before - box.top }))
+      }
+      view.dispatch({ effects })
     },
   }
 }

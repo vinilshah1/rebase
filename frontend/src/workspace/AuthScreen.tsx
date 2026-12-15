@@ -6,7 +6,7 @@ interface Turnstile {
   render: (element: HTMLElement, options: {
     sitekey: string
     action: 'signup'
-    size: 'flexible'
+    size: 'flexible' | 'compact'
     callback: (token: string) => void
     'expired-callback': () => void
     'error-callback': () => void
@@ -64,7 +64,7 @@ function Challenge({ onToken }: { onToken: (token: string) => void }) {
     void loadChallenge().then(api => {
       if (lifetime.signal.aborted || !container.current) return
       widget = api.render(container.current, {
-        sitekey, action: 'signup', size: 'flexible',
+        sitekey, action: 'signup', size: container.current.clientWidth < 300 ? 'compact' : 'flexible',
         callback: token => {
           if (!lifetime.signal.aborted) {
             setProblem('')

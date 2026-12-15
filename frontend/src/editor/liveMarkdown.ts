@@ -17,6 +17,7 @@ const inlineStyles: Record<string, string> = {
 function markup(view: EditorView): DecorationSet {
   const ranges: Range<Decoration>[] = []
   const lines = new Set<string>()
+  const active = view.state.selection.ranges
   for (const visible of view.visibleRanges) {
     syntaxTree(view.state).iterate({
       from: visible.from, to: visible.to,
@@ -31,6 +32,17 @@ function markup(view: EditorView): DecorationSet {
               lines.add(key)
               ranges.push(Decoration.line({ class: `rb-md-${lineClass}` }).range(view.state.doc.line(line).from))
             }
+          }
+        }
+        // Keep the source in the DOM for copying, composition and native selections.
+        if (node.name === 'HeaderMark' || node.name === 'QuoteMark' || node.name === 'EmphasisMark'
+          || (node.name === 'CodeMark' && node.node.parent?.name === 'InlineCode')) {
+          const line = view.state.doc.lineAt(node.from)
+          if (!active.some(range => range.from <= line.to && range.to >= line.from)) {
+            const gap = (node.name === 'HeaderMark' || node.name === 'QuoteMark')
+              && view.state.sliceDoc(node.to, node.to + 1) === ' ' ? 1 : 0
+            ranges.push(Decoration.mark({ class: 'rb-marker' }).range(node.from, node.to + gap))
+            return
           }
         }
         const inlineClass = inlineStyles[node.name]
@@ -49,7 +61,7 @@ export const liveMarkdown = ViewPlugin.fromClass(class {
   constructor(view: EditorView) { this.decorations = markup(view) }
 
   update(update: ViewUpdate) {
-    if (update.docChanged || update.viewportChanged || syntaxTree(update.startState) !== syntaxTree(update.state)) {
+    if (update.docChanged || update.viewportChanged || update.selectionSet || syntaxTree(update.startState) !== syntaxTree(update.state)) {
       this.decorations = markup(update.view)
     }
   }

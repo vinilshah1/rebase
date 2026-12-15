@@ -1,12 +1,16 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, errorMessage, workspaceApi, type Account, type DocumentDetail, type SharedDocument, type WorkspaceTree } from './api'
 import { AuthScreen } from './AuthScreen'
 import { BrandMark, Icon, OnboardingLines } from './Brand'
+import { preference, remember } from './appearance'
+import { Settings } from './Settings'
+import { DialogLayer } from './Modal'
 import { NavigationTree } from './NavigationTree'
 import { NodeDialog, type NodeAction } from './NodeDialog'
 import { SearchDialog } from './SearchDialog'
 import { folderPath, nodesIn, type NodeEntry } from './tree'
 
+const narrow = matchMedia('(max-width: 1099px)')
 const DOCUMENT_PATH = /^\/documents\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/?$/
 const routeDocument = () => DOCUMENT_PATH.exec(location.pathname)?.[1] ?? null
 const documentUrl = (id: string | null) => id ? `/documents/${id}` : '/'
@@ -26,8 +30,17 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   const [activeFolder, setActiveFolder] = useState<string | null>(null)
   const [detail, setDetail] = useState<{ id: string; document?: DocumentDetail; error?: string } | null>(null)
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  const [dialog, setDialog] = useState<NodeAction | 'search' | null>(null)
+  const [dialog, setDialog] = useState<NodeAction | 'search' | 'settings' | null>(null)
   const [drawer, setDrawer] = useState(false)
+  const [overlay, setOverlay] = useState(narrow.matches)
+  const [collapsed, setCollapsed] = useState(false)
+  const [focus, setFocus] = useState(false)
+  const [signature, setSignature] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  const closer = useRef<HTMLButtonElement>(null)
+  const wasDrawer = useRef(false)
+  const hidden = focus || (overlay ? !drawer : collapsed)
+  const firstUse = 'created.' + account.workspaceId
   const [revision, setRevision] = useState(0)
   const [failure, setFailure] = useState('')
   const [signingOut, setSigningOut] = useState(false)
@@ -37,14 +50,17 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   useEffect(() => {
     const controller = new AbortController()
     void workspaceApi.tree(controller.signal).then(value => {
-      if (!controller.signal.aborted) setTree(value)
+      if (!controller.signal.aborted) {
+        setTree(value)
+        if (value.documents.length) remember(firstUse, 'yes')
+      }
     }).catch(error => {
       if (controller.signal.aborted) return
       if (error instanceof ApiError && error.status === 401) onSignOut()
       else setFailure(errorMessage(error))
     })
     return () => controller.abort()
-  }, [onSignOut, revision])
+  }, [onSignOut, revision, firstUse])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -72,22 +88,60 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   }, [selected, revision])
 
   useEffect(() => {
+    function resize() {
+      setOverlay(narrow.matches)
+      setDrawer(false)
+    }
+    narrow.addEventListener('change', resize)
+    return () => narrow.removeEventListener('change', resize)
+  }, [])
+
+  useLayoutEffect(() => {
+    if (drawer) closer.current?.focus()
+    else if (wasDrawer.current) opener.current?.focus()
+    wasDrawer.current = drawer
+  }, [drawer])
+
+  useEffect(() => {
+    if (!signature) return
+    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+    const dismiss = () => setSignature(false)
+    if (reduced.matches) dismiss()
+    const timer = setTimeout(dismiss, 840)
+    reduced.addEventListener('change', dismiss)
+    document.addEventListener('visibilitychange', dismiss)
+    document.addEventListener('beforeinput', dismiss, true)
+    document.addEventListener('compositionstart', dismiss, true)
+    return () => {
+      clearTimeout(timer)
+      reduced.removeEventListener('change', dismiss)
+      document.removeEventListener('visibilitychange', dismiss)
+      document.removeEventListener('beforeinput', dismiss, true)
+      document.removeEventListener('compositionstart', dismiss, true)
+    }
+  }, [signature])
+
+  useEffect(() => {
     function fromHistory() {
       const id = routeDocument()
       if (id !== selectedRef.current && dirtyRef.current && !confirmLeavingDraft()) {
         history.pushState(null, '', documentUrl(selectedRef.current))
         return
       }
+      setFocus(false)
+      setDrawer(false)
+      setSignature(false)
       selectedRef.current = id
       setSelected(id)
       setActiveFolder(null)
     }
     function search(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return
       if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault()
         setDialog(current => current ?? 'search')
       }
-      if (event.key === 'Escape' && !event.defaultPrevented) setDrawer(false)
+      if (event.key === 'Escape' && !document.querySelector(':popover-open')) setDrawer(false)
     }
     window.addEventListener('popstate', fromHistory)
     window.addEventListener('keydown', search)
@@ -112,6 +166,8 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
       history.pushState(null, '', documentUrl(id))
       selectedRef.current = id
     }
+    setFocus(false)
+    setSignature(false)
     setSelected(id)
     setActiveFolder(null)
     setDrawer(false)
@@ -175,17 +231,29 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   const inFolder = nodes.filter(node => node.parentId === activeFolder)
   const newDocument = () => setDialog({ action: 'create', kind: 'document', parentId: defaultFolder })
 
-  return <main className={`rb-shell${drawer ? ' rb-drawer-open' : ''}`}>
-    <button className="rb-sidebar-scrim" type="button" aria-label="Close navigation" onClick={() => setDrawer(false)} />
-    <aside className="rb-sidebar" aria-label="Workspace navigation" id="workspace-navigation">
+  return <main onKeyDownCapture={event => {
+    // CodeMirror's Escape binding would otherwise collapse a multiline selection.
+    if (focus && event.key === 'Escape' && !event.nativeEvent.isComposing &&
+        !document.querySelector('dialog[open], :popover-open')) {
+      event.preventDefault()
+      event.stopPropagation()
+      setFocus(false)
+    }
+  }}
+    className={`rb-shell${focus ? ' rb-focus' : ''}${collapsed ? ' rb-collapsed' : ''}${drawer ? ' rb-drawer-open' : ''}`}>
+    <button tabIndex={-1} aria-hidden="true" className="rb-sidebar-scrim" type="button" aria-label="Close navigation" onClick={() => setDrawer(false)} />
+    <aside aria-hidden={hidden} inert={hidden} className="rb-sidebar" aria-label="Workspace navigation" id="workspace-navigation">
       <div className="rb-sidebar-heading"><button type="button" className="rb-text-button" aria-label="Your documents"
         onClick={() => showDocument(null)}><BrandMark /></button>
-        <button className="rb-icon-button rb-mobile-only" type="button" aria-label="Close navigation"
-          onClick={() => setDrawer(false)}><Icon name="close" /></button>
+        <button ref={closer} className="rb-icon-button" type="button" aria-label={overlay ? 'Close navigation' : 'Collapse navigation'}
+          onClick={() => {
+            if (overlay) setDrawer(false)
+            else { setCollapsed(true); requestAnimationFrame(() => opener.current?.focus()) }
+          }}><Icon name={overlay ? 'close' : 'panel'} /></button>
       </div>
       <div className="rb-sidebar-content">
         <div className="rb-new-row">
-          <button type="button" className="rb-button rb-primary" onClick={newDocument}><Icon name="plus" />New document</button>
+          <button type="button" className="rb-button" onClick={newDocument}><Icon name="plus" />New document</button>
           <button type="button" className="rb-icon-button" aria-label="New folder" title="New folder"
             onClick={() => setDialog({ action: 'create', kind: 'folder', parentId: defaultFolder })}><Icon name="folder" /></button>
         </div>
@@ -207,27 +275,33 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
             onClick={() => { void moreShared() }}>Load more shared documents</button>}
         </section>
       </div>
-      <div className="rb-sidebar-foot"><span className="rb-truncate">{account.username}</span>
-        <button type="button" className="rb-text-button" disabled={signingOut} onClick={() => { void signOut() }}>Sign out</button></div>
+      <div className="rb-sidebar-foot"><button type="button" className="rb-button" onClick={() => setDialog('settings')}>Settings</button>
+        <span className="rb-truncate" title={account.username}>{account.username}</span></div>
     </aside>
-    <div className="rb-writing">
+    <div className="rb-writing" aria-hidden={overlay && drawer} inert={overlay && drawer}>
       <header className="rb-document-header">
-        <button className="rb-icon-button rb-mobile-only" type="button" aria-label="Open navigation" aria-expanded={drawer}
-          aria-controls="workspace-navigation" onClick={() => setDrawer(!drawer)}><Icon name="panel" /></button>
-        <div className="rb-breadcrumb rb-truncate">
+        {(overlay || collapsed) && <button ref={opener} className="rb-icon-button rb-quiet" inert={focus} type="button"
+          aria-label="Open navigation" aria-expanded={!hidden} aria-controls="workspace-navigation"
+          onClick={() => {
+            if (overlay) setDrawer(true)
+            else { setCollapsed(false); requestAnimationFrame(() => closer.current?.focus()) }
+          }}><Icon name="panel" /></button>}
+        <div className="rb-breadcrumb rb-truncate rb-quiet" inert={focus}>
           {activePath.map(folder => <span key={folder.id}><button type="button" onClick={() => showFolder(folder.id)}>{folder.name}</button> / </span>)}
-          <span title={filename ?? focusedFolder?.name}>{filename ?? focusedFolder?.name ?? 'Your documents'}</span>
+          {sharedNode && <span className="rb-access-role">{sharedNode.ownerUsername} · {sharedNode.role} / </span>}
+          <span className="rb-truncate" title={filename ?? focusedFolder?.name}>{filename ?? focusedFolder?.name ?? 'Your documents'}</span>
         </div>
         <div ref={setTools} className="rb-document-tools" />
       </header>
       {failure && <div className="rb-column rb-workspace-error" role="alert">
         <p>{failure}</p><button className="rb-button" type="button" onClick={refresh}>Retry</button>
       </div>}
-      <section className="rb-column rb-document-body" aria-label={filename ?? 'Workspace'}>
+      <section className={`rb-column rb-document-body${selected ? ' rb-document-open' : ''}`} aria-label={filename ?? 'Workspace'}>
+        {signature && !currentError && <OnboardingLines playing />}
         {selected ? current ? <Suspense fallback={<p role="status">Opening editor…</p>}>
-          <WritingPanel key={current.id} document={current} tools={tools} onDirty={recordDirty} />
+          <WritingPanel key={current.id} document={current} tools={tools} onDirty={recordDirty} focus={focus} setFocus={setFocus} leave={() => showDocument(null)} />
         </Suspense>
-          : currentError ? <div><h1>Document unavailable</h1><p>{currentError}</p></div>
+          : currentError ? <div><h1>Document unavailable</h1><p role="alert">{currentError}</p><button className="rb-button" onClick={refresh}>Retry</button></div>
             : <p role="status">Opening document…</p>
           : !tree ? <p role="status">Opening workspace…</p>
           : focusedFolder ? <>
@@ -245,7 +319,10 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
           </>}
       </section>
     </div>
-    {dialog === 'search' && <SearchDialog nodes={nodes} folders={folders} close={() => setDialog(null)} open={item => {
+    <DialogLayer>
+      {dialog === 'settings' ? <Settings username={account.username} close={() => setDialog(null)}
+      busy={signingOut} signOut={() => { void signOut() }} />
+      : dialog === 'search' ? <SearchDialog nodes={nodes} folders={folders} close={() => setDialog(null)} open={item => {
       if (item.kind === 'folder') showFolder(item.id)
       else {
         const node = nodes.find(entry => entry.id === item.id)
@@ -253,14 +330,19 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
         showDocument(item.id)
       }
       setDialog(null)
-    }} />}
-    {dialog && dialog !== 'search' && <NodeDialog action={dialog} folders={folders} close={() => setDialog(null)} updated={createdId => {
+    }} />
+      : dialog && <NodeDialog key={revision} action={dialog} folders={folders} close={() => setDialog(null)} updated={createdId => {
       if (dialog.action === 'create' && dialog.parentId) toggle(dialog.parentId, true)
-      if (createdId) showDocument(createdId)
+      if (createdId) {
+        const first = tree?.documents.length === 0 && !preference(firstUse)
+        remember(firstUse, 'yes')
+        if (showDocument(createdId) && first) setSignature(true)
+      }
       if (dialog.action === 'delete' && dialog.node.id === (selected ?? activeFolder)) showDocument(null)
       refresh()
       setDialog(null)
     }} />}
+    </DialogLayer>
   </main>
 }
 

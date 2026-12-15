@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { errorMessage, workspaceApi, type Folder } from './api'
 import { Modal } from './Modal'
 import { folderPath, type NodeEntry } from './tree'
@@ -13,6 +13,7 @@ export function SearchDialog({ nodes, folders, close, open }: {
   open: (item: Pick<Result, 'id' | 'kind'>) => void
 }) {
   const listId = useId()
+  const input = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
   const [active, setActive] = useState(0)
   const [found, setFound] = useState<{ query: string; shared: Result[]; error?: string } | null>(null)
@@ -63,7 +64,7 @@ export function SearchDialog({ nodes, folders, close, open }: {
   }, [listId, active])
 
   return <Modal title="Search" close={close}>
-    <label>Search documents and folders<input value={query} data-initial-focus role="combobox"
+    <label>Search documents and folders<input ref={input} value={query} data-initial-focus role="combobox"
       aria-controls={listId} aria-expanded={results.length > 0} aria-autocomplete="list"
       aria-activedescendant={results[active] ? `${listId}-${active}` : undefined}
       onChange={event => { setQuery(event.target.value); setActive(0) }} onKeyDown={handleKey} /></label>
@@ -75,6 +76,9 @@ export function SearchDialog({ nodes, folders, close, open }: {
     </ul>
     {cleaned && owned.length < LIMIT && found?.query !== cleaned && <p role="status">Searching shared documents…</p>}
     {found?.query === cleaned && found.error && <p role="alert" className="rb-error">{found.error}</p>}
-    {found?.query === cleaned && !found.error && !results.length && <p role="status">No documents match “{query.trim()}”.</p>}
+    {found?.query === cleaned && !found.error && !results.length && <>
+      <p role="status">No documents match “{query.trim()}”.</p>
+      <button type="button" className="rb-button" onClick={() => { setQuery(''); setActive(0); input.current?.focus() }}>Clear search</button>
+    </>}
   </Modal>
 }

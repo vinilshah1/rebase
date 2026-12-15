@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, type KeyboardEvent } from 'react'
+import { useId, useState, type KeyboardEvent } from 'react'
+import { Menu } from './Menu'
 import { Icon } from './Brand'
 import type { NodeAction } from './NodeDialog'
 import { visibleNodes, type NodeEntry, type VisibleNode } from './tree'
@@ -13,19 +14,8 @@ export function NavigationTree({ nodes, expanded, selected, activate, toggle, pe
 }) {
   const treeId = useId()
   const [focused, setFocused] = useState<string | null>(null)
-  const [menu, setMenu] = useState<string | null>(null)
   const rows = visibleNodes(nodes, expanded)
   const tabStop = rows.some(row => row.id === focused) ? focused : rows[0]?.id
-
-  useEffect(() => {
-    if (!menu) return
-    const dismiss = (event: PointerEvent) => {
-      const active = document.getElementById(`${treeId}-${menu}-menu`)
-      if (event.target instanceof Node && !active?.parentElement?.contains(event.target)) setMenu(null)
-    }
-    document.addEventListener('pointerdown', dismiss)
-    return () => document.removeEventListener('pointerdown', dismiss)
-  }, [menu, treeId])
 
   function focus(id: string | null | undefined) {
     if (id) document.getElementById(`${treeId}-${id}`)?.focus()
@@ -54,7 +44,6 @@ export function NavigationTree({ nodes, expanded, selected, activate, toggle, pe
   }
 
   const performAndClose = (action: NodeAction) => {
-    setMenu(null)
     const id = action.action === 'create' ? action.parentId : action.node.id
     if (id) document.getElementById(`${treeId}-${id}-actions`)?.focus()
     perform(action)
@@ -75,16 +64,11 @@ export function NavigationTree({ nodes, expanded, selected, activate, toggle, pe
         <Icon name={node.kind === 'folder' ? 'folder' : 'file'} />
         <span className="rb-truncate">{node.title}</span>
       </button>
-      <div className="rb-row-actions" onKeyDown={event => {
-        if (event.key !== 'Escape' || !menu) return
-        event.stopPropagation()
-        setMenu(null)
-        document.getElementById(`${treeId}-${node.id}-actions`)?.focus()
-      }}>
+      <div className="rb-row-actions">
         <button className="rb-icon-button" type="button" id={`${treeId}-${node.id}-actions`}
-          aria-label={`Actions for ${node.title}`} aria-expanded={menu === node.id} tabIndex={node.id === tabStop ? 0 : -1}
-          onClick={() => setMenu(menu === node.id ? null : node.id)}><Icon name="more" /></button>
-        {menu === node.id && <div className="rb-menu" id={`${treeId}-${node.id}-menu`}>
+          aria-label={`Actions for ${node.title}`} tabIndex={node.id === tabStop ? 0 : -1}
+          onPointerDown={() => setFocused(node.id)} popoverTarget={`${treeId}-${node.id}-menu`}><Icon name="more" /></button>
+        {node.id === tabStop && <Menu id={`${treeId}-${node.id}-menu`}>
           {node.kind === 'folder' && <>
             <button type="button" onClick={() => performAndClose({ action: 'create', kind: 'document', parentId: node.id })}>New document</button>
             <button type="button" onClick={() => performAndClose({ action: 'create', kind: 'folder', parentId: node.id })}>New folder</button>
@@ -92,7 +76,7 @@ export function NavigationTree({ nodes, expanded, selected, activate, toggle, pe
           <button type="button" onClick={() => performAndClose({ action: 'rename', node })}>Rename</button>
           <button type="button" onClick={() => performAndClose({ action: 'move', node })}>Move</button>
           <button className="rb-menu-danger" type="button" onClick={() => performAndClose({ action: 'delete', node })}>Delete</button>
-        </div>}
+        </Menu>}
       </div>
     </div>)}
   </div>
