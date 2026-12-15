@@ -1,5 +1,5 @@
 import { defaultKeymap } from '@codemirror/commands'
-import { markdown } from '@codemirror/lang-markdown'
+import { markdown, markdownLanguage } from '@codemirror/lang-markdown'
 import { Annotation, Compartment, EditorState, Prec, StateEffect, StateField, Transaction } from '@codemirror/state'
 import { Decoration, EditorView, WidgetType, drawSelection, keymap } from '@codemirror/view'
 import { readCsrfToken } from '../workspace/api'
@@ -7,7 +7,7 @@ import { DurableSyncClient } from './durableSyncClient'
 import { captureSelection, restoreSelection } from './anchoredSelection'
 import { LocalHistory, recordInverse } from './localHistory'
 import type { DurableDocument, DurableState } from './durableState'
-import { linkAtSelection, liveMarkdown } from './liveMarkdown'
+import { indentListItem, linkAtSelection, liveMarkdown } from './liveMarkdown'
 import type { PeerPresence } from './peerPresence'
 import type { LocalChange } from './reconcile'
 
@@ -16,7 +16,7 @@ const palette = ['lake', 'mulberry', 'pine', 'ochre'] as const
 type Slot = typeof palette[number]
 export type WritingMode = 'live' | 'source'
 
-interface PresentedPeer extends PeerPresence { slot: Slot; joined: number }
+interface PresentedPeer extends PeerPresence { slot: Slot }
 const presentPeers = StateEffect.define<readonly PresentedPeer[]>()
 
 class PeerCaret extends WidgetType {
@@ -32,11 +32,9 @@ class PeerCaret extends WidgetType {
   toDOM(): HTMLElement {
     const caret = document.createElement('span')
     caret.className = `rb-peer-caret rb-peer-${this.peer.slot}`
-    caret.title = this.peer.displayName
     const name = document.createElement('span')
     name.className = 'rb-peer-name'
     name.dataset.name = this.peer.displayName
-    name.style.animationDelay = Math.min(0, this.peer.joined - performance.now()) + 'ms'
     caret.append(name)
     caret.setAttribute('aria-hidden', 'true')
     return caret
@@ -49,15 +47,10 @@ const peerDecorations = StateField.define({
     const effect = transaction.effects.find(value => value.is(presentPeers))
     if (!effect?.is(presentPeers)) return previous.map(transaction.changes)
     const documentLength = transaction.newDoc.length
-    const occupied = new Set<number>()
     return Decoration.set(effect.value.flatMap(peer => {
       const anchor = Math.min(peer.anchor, documentLength)
       const head = Math.min(peer.head, documentLength)
-      const collision = occupied.has(head)
-      occupied.add(head)
-      const caret = Decoration.widget({
-        widget: new PeerCaret(collision ? { ...peer, joined: -2000 } : peer), side: 1,
-      }).range(head)
+      const caret = Decoration.widget({ widget: new PeerCaret(peer), side: 1 }).range(head)
       if (anchor === head) return [caret]
       const selection = Decoration.mark({ class: `rb-peer-selection rb-peer-${peer.slot}` })
         .range(Math.min(anchor, head), Math.max(anchor, head))
@@ -82,7 +75,7 @@ function assignSlots(peers: readonly PeerPresence[], previous: ReadonlyMap<strin
     const slot = assigned.get(peer.presenceId)
       ?? (used.has(preferred) ? palette.find(value => !used.has(value)) ?? preferred : preferred)
     used.add(slot)
-    return { ...peer, slot, joined: previous.get(peer.presenceId)?.joined ?? performance.now() }
+    return { ...peer, slot }
   })
 }
 
@@ -168,7 +161,9 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
         didFocus = true
         const { anchor, head } = view.state.selection.main
         client.setSelection(anchor, head)
-        if (editable && !view.state.doc.length && !document.querySelector('dialog[open]')) view.focus()
+        if (editable && !options.parent.closest('[inert]') && !document.querySelector('dialog[open], :popover-open')) {
+          view.focus()
+        }
       }
     })
   }
@@ -191,7 +186,13 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
     },
     onPresence: rows => {
       if (disposed) return
-      peers = assignSlots(rows, new Map(peers.map(peer => [peer.presenceId, peer])))
+      const next = assignSlots(rows, new Map(peers.map(peer => [peer.presenceId, peer])))
+      if (next.length === peers.length && next.every((peer, index) => {
+        const before = peers[index]
+        return before && peer.presenceId === before.presenceId && peer.displayName === before.displayName
+          && peer.slot === before.slot && peer.anchor === before.anchor && peer.head === before.head
+      })) return
+      peers = next
       options.onPresence(peers)
       queueRender()
     },
@@ -238,19 +239,24 @@ export function mountDocumentEditor(options: EditorOptions): DocumentEditor {
   const view = new EditorView({
     parent: options.parent,
     state: EditorState.create({ extensions: [
-      markdown(),
+      markdown({ base: markdownLanguage, extensions: {
+        parseBlock: [{ name: 'DashRule', endLeaf: (_, line) => /^-{3,}[ \t]*$/.test(line.text.slice(line.pos)) }],
+      } }),
       appearance.of(liveMarkdown),
       access.of(editExtensions(false)),
       peerDecorations,
       EditorView.lineWrapping,
       EditorView.contentAttributes.of({ 'aria-label': 'Markdown editor', spellcheck: 'true', tabindex: '0' }),
       EditorState.allowMultipleSelections.of(true),
-      drawSelection(),
+      drawSelection({ cursorBlinkRate: 0 }),
       Prec.highest(keymap.of([
         { key: 'Mod-z', run: () => runHistory('undo'), shift: () => runHistory('redo') },
         { key: 'Mod-y', run: () => runHistory('redo') },
       ])),
       keymap.of(defaultKeymap),
+      keymap.of([
+        { key: 'Tab', run: view => indentListItem(view, false), shift: view => indentListItem(view, true) },
+      ]),
       Prec.highest(EditorView.domEventHandlers({
         compositionstart: startComposition,
         compositionend: endComposition,

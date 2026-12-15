@@ -12,10 +12,9 @@
   --rb-disabled: #707070;
   --rb-warning: #784b10;
   --rb-warning-bg: #fff5df;
-  --band-0: #fe6045;
-  --band-1: #ffb45e;
-  --band-2: #ddeb71;
-  --band-3: #42b99c;
+  --rb-failure-bg: #fceff0;
+  --rb-info: #365b73;
+  --rb-info-bg: #eef4f7;
   --rb-canvas: #fff;
   --rb-inset: #f8f8f8;
   --rb-hover: #f0f0f0;
@@ -38,10 +37,9 @@
     --rb-disabled: #999;
     --rb-warning: #efca85;
     --rb-warning-bg: #32291c;
-    --band-0: #e66a55;
-    --band-1: #ecb172;
-    --band-2: #ccd77c;
-    --band-3: #58ae98;
+    --rb-failure-bg: #361f22;
+    --rb-info: #abcfe3;
+    --rb-info-bg: #202c32;
     --rb-canvas: #151515;
     --rb-inset: #1c1c1c;
     --rb-hover: #292929;
@@ -71,6 +69,17 @@
 }
 
 .rb-brand { display: inline-flex; align-items: center; gap: .5rem; font-size: 1.25rem; line-height: 1.5rem; font-weight: 550; letter-spacing: -.045em; }
+.rb-brand-sweep { opacity: 0; }
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  :is(.rb-brand-button, .rb-brand):hover .rb-brand-sweep {
+    animation: rb-brand-sweep 1350ms cubic-bezier(.25, .1, .25, 1) forwards;
+  }
+}
+@keyframes rb-brand-sweep {
+  0% { opacity: 0; transform: translateX(0); }
+  18%, 78% { opacity: 1; }
+  100% { opacity: 0; transform: translateX(68px); }
+}
 .rb-button, .rb-icon-button, .rb-text-button { cursor: pointer; }
 .rb-source-active { background: var(--rb-selected); }
 .rb-shell .rb-actions .rb-icon-button { transition: background-color 180ms var(--rb-enter); }
@@ -100,11 +109,12 @@ button.rb-button.rb-primary:active { background: var(--rb-pressed); }
 .rb-shell { position: fixed; inset: var(--rb-top) 0 auto; height: var(--rb-height); overflow: clip;
   display: grid; grid-template-columns: 256px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
-.rb-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; z-index: 5; transition: transform 440ms var(--rb-spatial); background: var(--rb-inset); border-right: 1px solid var(--rb-rule); }
+.rb-sidebar { display: flex; flex-direction: column; min-width: 0; min-height: 0; z-index: 5; transition: transform 300ms var(--rb-spatial); background: var(--rb-inset); border-right: 1px solid var(--rb-rule); }
 .rb-sidebar-heading, .rb-document-header { display: flex; align-items: center; min-height: 3.5rem; padding: .3125rem 1rem; border-bottom: 1px solid var(--rb-rule); }
 .rb-sidebar[inert] { transform: translateX(-100%); }
 .rb-sidebar-heading { justify-content: space-between; }
-.rb-sidebar-heading .rb-text-button { display: inline-flex; min-height: 2.25rem; align-items: center; }
+.rb-brand-button { display: inline-flex; min-height: 2.25rem; align-items: center; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.rb-shell .rb-brand-button:active { background: transparent; }
 .rb-sidebar-content { min-height: 0; overflow: auto; flex: 1; padding: .75rem; }
 .rb-sidebar-foot { border-top: 1px solid var(--rb-rule); min-height: 3.5rem; padding: .5rem 1rem; display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .rb-sidebar-foot .rb-button { padding-inline: .5rem; flex: none; }
@@ -168,19 +178,27 @@ button.rb-button.rb-primary:active { background: var(--rb-pressed); }
 .rb-search-results li:hover, .rb-search-results li[aria-selected='true'] { background: var(--rb-hover); }
 .rb-search-results small { color: var(--rb-secondary); }
 
-.rb-document-tools, .rb-actions { display: flex; align-items: center; gap: .5rem; flex: none; }
+.rb-document-tools, .rb-document-state, .rb-actions { display: flex; align-items: center; gap: .5rem; flex: none; }
 .rb-actions { gap: .25rem; }
-.rb-quiet { transition: opacity 440ms var(--rb-spatial); }
-.rb-focus .rb-quiet { opacity: 0; }
-.rb-focus .rb-actions { position: absolute; right: 1rem; pointer-events: none; }
-.rb-exit { z-index: 1; background: var(--rb-canvas); }
-.rb-people { display: flex; justify-content: end; min-width: 7rem; }
-.rb-sync-status { display: flex; align-items: center; justify-content: end; flex-wrap: wrap; column-gap: .25rem;
-  width: 11rem; font-weight: 450; }
-.rb-sync-status svg { width: 1rem; height: 1rem; }
-.rb-sync-status small { font: inherit; }
-.rb-sync-status:has(small) { flex-direction: column; align-items: end; }
-.rb-sync-status { font-size: .75rem; line-height: 1rem; color: var(--rb-secondary); }
+.rb-people { display: flex; flex: none; }
+.rb-sync-indicator { display: inline-flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 8px;
+  border-radius: 6px; color: var(--rb-secondary); font-size: 12px; line-height: 16px; font-weight: 450;
+  transition: color 180ms var(--rb-enter), background-color 180ms var(--rb-enter); }
+.rb-sync-icon { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.rb-sync-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.rb-sync-indicator[data-tone=warning] { color: var(--rb-warning); background: var(--rb-warning-bg); }
+.rb-sync-indicator[data-tone=failure] { color: var(--rb-failure); background: var(--rb-failure-bg); }
+.rb-sync-indicator[data-tone=info] { color: var(--rb-info); background: var(--rb-info-bg); }
+.rb-sync-indicator[data-tone=synced] { animation: syncShimmer 300ms var(--rb-enter); }
+.rb-sync-indicator:not([data-tone=info]) .rb-sync-dot { animation: desyncPulse 1600ms var(--rb-spatial) infinite; }
+@keyframes syncShimmer {
+  0% { opacity: .45; transform: translateX(-2px); }
+  50%, 100% { opacity: 1; transform: translateX(0); }
+}
+@keyframes desyncPulse {
+  0%, 100% { opacity: .65; }
+  50% { opacity: 1; }
+}
 .rb-people-button { display: inline-flex; align-items: center; min-height: 2.25rem; padding: .25rem; gap: .125rem; border-radius: .375rem; cursor: pointer; }
 .rb-people-button:hover { background: var(--rb-hover); }
 .rb-people-button small { margin-inline-start: .25rem; }
@@ -227,14 +245,20 @@ button.rb-button.rb-primary:active { background: var(--rb-pressed); }
 .rb-editor .cm-editor.cm-focused { outline: none; }
 .rb-editor .cm-content:focus-visible { outline: none; }
 .rb-editor .cm-editor:has(.cm-content:focus-visible)::before { content: ""; position: absolute; left: 0; top: -2px; width: 100%; height: 2px; background: var(--rb-focus); }
-.rb-editor .cm-scroller { font: inherit; }
+.rb-editor .cm-scroller { font: inherit; scrollbar-width: none; }
+.rb-editor .cm-scroller::-webkit-scrollbar { display: none; }
 .rb-editor .cm-content { padding: var(--page-top) 0 4rem; caret-color: var(--rb-text); }
 .rb-editor .cm-line { padding-inline: 0; }
 .rb-editor-live { font-size: 1.125rem; line-height: 1.875rem; }
 .rb-editor-source { font-family: 'IBM Plex Mono', ui-monospace, monospace; font-size: .9375rem; line-height: 1.5rem; }
 .rb-editor .cm-content ::selection { background: var(--rb-selection); color: var(--rb-text); }
 .rb-editor .cm-editor > .cm-scroller > .cm-selectionLayer .cm-selectionBackground { background: var(--rb-selection); }
-.rb-editor .cm-editor .cm-cursor { border-left-color: var(--rb-text); }
+.rb-editor .cm-editor .cm-cursor { border-left: 2px solid transparent; transform: translateX(1px); }
+.rb-editor .cm-cursor::before { content: ''; position: absolute; top: 50%; left: -2px; width: 2px; height: 1.025em;
+  background: var(--rb-text); transform: translateY(-50%); }
+.rb-editor .cm-editor:has(.rb-md-active-heading) .cm-cursor-primary::before { height: max(1.025em, 80%); }
+.rb-editor .cm-editor:has(.cm-content[contenteditable=true]) .cm-cursor-primary { display: block; }
+.rb-editor .cm-editor:not(.cm-focused) .cm-cursor-primary { opacity: .8; }
 .rb-md-h1 { font-size: 2.25rem; line-height: 2.75rem; font-weight: 550; letter-spacing: -.03em; }
 .rb-md-h2 { font-size: 1.5rem; line-height: 2rem; font-weight: 550; letter-spacing: -.02em; }
 .rb-md-h3 { font-size: 1.25rem; line-height: 1.75rem; font-weight: 550; }
@@ -242,10 +266,7 @@ button.rb-button.rb-primary:active { background: var(--rb-pressed); }
 .rb-md-h5 { font-size: 1.0625rem; line-height: 1.625rem; font-weight: 550; }
 .rb-md-h6 { font-size: 1rem; line-height: 1.5rem; font-weight: 500; }
 .rb-marker { font-size: 0; line-height: 0; }
-.rb-editor-live .cm-line:has(> br:only-child) { line-height: 1rem; }
-.rb-editor-live .rb-md-h1 + .cm-line:has(> br:only-child) { line-height: 1.5rem; }
-.rb-editor-live :is(.rb-md-h2, .rb-md-h3) + .cm-line:has(> br:only-child) { line-height: .5rem; }
-.rb-editor-live .cm-line:has(+ :is(.rb-md-h2, .rb-md-h3)) { padding-bottom: 1rem; }
+.rb-editor-live .cm-line + :is(.rb-md-h2, .rb-md-h3) { padding-top: 1rem; }
 [data-face=Serif] .rb-editor-live { font-family: 'Newsreader Variable', Georgia, serif; font-size: 1.3125rem; line-height: 2rem; }
 [data-face=Serif] :is(.rb-md-h1, .rb-md-h2, .rb-md-h3) { font-weight: 500; }
 [data-face=Serif] .rb-md-h1 { font-size: 2.375rem; line-height: 2.875rem; }
@@ -253,14 +274,34 @@ button.rb-button.rb-primary:active { background: var(--rb-pressed); }
 [data-face=Serif] .rb-md-h3 { font-size: 1.4375rem; line-height: 1.875rem; }
 .rb-md-strong { font-weight: 600; }
 .rb-md-emphasis { font-style: italic; }
-.rb-md-link { text-decoration: underline; text-underline-offset: .15em; }
+.rb-md-strike { text-decoration: line-through; }
+.rb-md-link { text-decoration: underline; text-underline-offset: .15em; cursor: pointer; }
+.rb-md-link[data-rb-editing=true] { cursor: text; }
 .rb-md-code, .rb-md-fence { font-family: 'IBM Plex Mono', ui-monospace, monospace; background: var(--rb-inset); }
 .rb-md-code { padding-inline: 3px; border-radius: .1875rem; font-size: .88em; }
 .rb-editor .cm-line.rb-md-fence { white-space: pre; overflow-x: auto; padding-inline: .75rem; font-size: .9375rem; line-height: 1.5rem; }
 .rb-md-syntax { color: var(--rb-secondary); }
 .rb-editor .cm-line.rb-md-quote { border-inline-start: 2px solid var(--rb-outline); padding-inline-start: 1rem; }
-.rb-editor .cm-line.rb-md-list { padding-inline-start: 1.5rem; text-indent: -1.5rem; }
+.rb-editor .cm-line.rb-md-list { padding-inline-start: calc(1.25rem * var(--rb-list-depth, 0)); }
+.rb-md-marker { display: inline-block; vertical-align: middle; }
+.rb-md-marker-bullet { width: .32em; height: .32em; margin-inline: .2em; border-radius: 50%; background: currentColor; }
+.rb-md-marker-checked, .rb-md-marker-unchecked { position: relative; width: .78em; height: .78em;
+  border: 1px solid var(--rb-outline); border-radius: 2px; cursor: pointer; }
+.rb-md-marker-checked::before, .rb-md-marker-unchecked::before { content: ''; position: absolute; inset: -5px; }
+.rb-md-marker:disabled { cursor: default; }
+.rb-md-marker-checked { background: var(--rb-text); border-color: var(--rb-text); }
+.rb-shell .rb-md-marker-checked:is(:active, :disabled) { background: var(--rb-text); }
+.rb-shell .rb-md-marker-unchecked:active { background: transparent; }
+.rb-md-marker-checked::after { content: ''; position: absolute; left: 28%; top: 5%; width: 36%; height: 62%;
+  border: solid var(--rb-canvas); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .rb-md-rule { border-bottom: 1px solid var(--rb-rule); }
+.rb-editor .cm-line.rb-md-table { border: 1px solid var(--rb-rule); border-width: 0 1px 1px; white-space: nowrap; }
+.rb-editor .cm-line.rb-md-table-header { background: var(--rb-inset); border-top-width: 1px; font-weight: 600; }
+.rb-editor .cm-line.rb-md-table-divider { line-height: 2px; border-bottom-width: 0; }
+.rb-md-table-cell { display: inline-block; vertical-align: top; width: calc(100% / var(--rb-table-columns));
+  min-height: 1lh; padding: .2rem .625rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rb-md-table-empty { cursor: text; }
+.rb-md-table-cell ~ .rb-md-table-cell { border-inline-start: 1px solid var(--rb-rule); }
 
 .rb-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.25rem; }
 .rb-modal:has(.rb-settings) { width: min(560px, calc(100% - 32px)); }
@@ -272,37 +313,33 @@ button.rb-button.rb-primary:active { background: var(--rb-pressed); }
 .rb-peer-selection .rb-peer-selection { background: none; }
 .rb-peer-name { position: absolute; bottom: 100%; left: 0; font: 450 .75rem/1rem 'Geist Variable', system-ui;
   background: var(--rb-peer); color: var(--rb-on-primary); padding: 2px 4px; border-radius: 3px 3px 3px 0;
-  max-width: 9rem; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; pointer-events: none;
-  animation: peer-label 1500ms step-end forwards; }
+  max-width: 9rem; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; pointer-events: none; visibility: hidden; }
 .rb-peer-name::after { content: attr(data-name); }
-.rb-peer-caret:hover .rb-peer-name { animation: none; }
-@keyframes peer-label { to { visibility: hidden; } }
+.rb-peer-caret:hover .rb-peer-name { visibility: visible; }
 
 @media (min-width: 1100px) {
-  .rb-sidebar { grid-column: 1; grid-row: 1; }
-  .rb-collapsed .rb-writing { grid-column: 1 / -1; }
+  .rb-shell { transition: grid-template-columns 300ms var(--rb-spatial); }
+  .rb-sidebar { grid-column: 1; grid-row: 1; width: 256px; }
+  .rb-collapsed { grid-template-columns: 0px minmax(0, 1fr); }
 }
 @media (max-width: 1099px) {
   .rb-shell { display: block; }
   .rb-sidebar { position: absolute; inset: env(safe-area-inset-top) auto env(safe-area-inset-bottom) env(safe-area-inset-left); width: 280px; }
   .rb-sidebar-scrim { display: block; position: absolute; inset: 0; z-index: 4; background: var(--rb-scrim);
-    pointer-events: none; opacity: 0; transition: opacity 180ms var(--rb-enter); }
-  .rb-drawer-open .rb-sidebar-scrim { pointer-events: auto; opacity: 1; }
+    visibility: hidden; pointer-events: none; opacity: 0; -webkit-tap-highlight-color: transparent;
+    transition: opacity 300ms var(--rb-spatial), visibility 0s linear 300ms; }
+  .rb-shell .rb-sidebar-scrim:active { background: var(--rb-scrim); transition: opacity 300ms var(--rb-spatial), visibility 0s linear 300ms; }
+  .rb-drawer-open .rb-sidebar-scrim { visibility: visible; pointer-events: auto; opacity: 1; transition-delay: 0s; }
+  .rb-drawer-open .rb-sidebar-scrim:active { transition-delay: 0s; }
   .rb-document-body { --page-top: 48px; }
 }
 @media (max-width: 767px) {
   .rb-document-header { padding-inline: 8px; gap: 4px; }
-  .rb-document-header:has(.rb-sync-status) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  .rb-document-header:has(.rb-document-state) { display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
     grid-template-rows: minmax(44px, auto) minmax(44px, auto); row-gap: 0; padding-block: 0; }
   .rb-document-tools, .rb-actions { display: contents; }
   .rb-document-header .rb-breadcrumb > span:not(:last-child), .rb-header-share { display: none; }
-  .rb-sync-status, .rb-sync-status:has(small) { grid-row: 2; grid-column: 1 / -1; width: auto; justify-content: start;
-    min-height: 24px; padding: 4px 8px; flex-direction: row; align-items: center; padding-right: 112px; }
-  .rb-people { position: absolute; right: 8px; bottom: 0; min-width: 0; }
-  .rb-sync-status:has(small) { display: block; }
-  .rb-sync-status small { display: block; }
-  .rb-exit { grid-row: 1; grid-column: 1 / -1; justify-self: end; }
-  .rb-focus .rb-document-header .rb-quiet { display: none; }
+  .rb-document-state { grid-row: 2; grid-column: 1 / -1; justify-content: end; }
   #writing-actions .rb-menu-share { display: block; }
   .rb-sidebar { width: min(320px, 100% - 44px); }
   .rb-column { width: calc(100% - 40px); }
@@ -361,16 +398,10 @@ button.rb-button.rb-primary:active { background: var(--rb-pressed); }
   }
   .rb-initials { transition: opacity 180ms var(--rb-enter); }
   @starting-style { .rb-initials { opacity: 0; } }
-  .rb-signature .rb-curves { animation: settle 840ms both; }
-  .rb-level { animation: align-lines 840ms both; }
-  .rb-level rect { animation: sweep 840ms linear both; }
-  .rb-settled { animation: resolve 840ms both; }
 }
-@keyframes settle { 0% { opacity: 1; } 45%, 100% { opacity: 0; } }
-@keyframes align-lines { 0%, 90%, 100% { opacity: 0; } 43%, 66% { opacity: 1; } }
-@keyframes sweep { from { transform: translateX(-64px); } 72%, 100% { transform: translateX(240px); } }
-@keyframes resolve { 0%, 66%, 100% { opacity: 0; } 87% { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .rb-sidebar, .rb-quiet, .rb-sidebar-scrim, .rb-shell .rb-actions .rb-icon-button { transition: none; }
+  .rb-shell, .rb-sidebar, .rb-shell .rb-sidebar-scrim, .rb-shell .rb-sidebar-scrim:active, .rb-shell .rb-actions .rb-icon-button,
+  .rb-sync-indicator { transition: none; }
+  .rb-sync-indicator[data-tone=synced], .rb-sync-indicator:not([data-tone=info]) .rb-sync-dot { animation: none; }
   .rb-signature { display: none; }
 }

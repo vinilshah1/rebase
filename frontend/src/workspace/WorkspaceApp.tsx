@@ -1,8 +1,8 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, errorMessage, workspaceApi, type Account, type DocumentDetail, type SharedDocument, type WorkspaceTree } from './api'
 import { AuthScreen } from './AuthScreen'
-import { BrandMark, Icon, OnboardingLines } from './Brand'
-import { preference, remember } from './appearance'
+import { BrandMark, Icon } from './Brand'
+import { OnboardingLines } from './OnboardingLines'
 import { Settings } from './Settings'
 import { DialogLayer } from './Modal'
 import { NavigationTree } from './NavigationTree'
@@ -34,13 +34,12 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   const [drawer, setDrawer] = useState(false)
   const [overlay, setOverlay] = useState(narrow.matches)
   const [collapsed, setCollapsed] = useState(false)
-  const [focus, setFocus] = useState(false)
   const [signature, setSignature] = useState(false)
+  const finishSignature = useCallback(() => setSignature(false), [])
   const opener = useRef<HTMLButtonElement>(null)
   const closer = useRef<HTMLButtonElement>(null)
   const wasDrawer = useRef(false)
-  const hidden = focus || (overlay ? !drawer : collapsed)
-  const firstUse = 'created.' + account.workspaceId
+  const hidden = overlay ? !drawer : collapsed
   const [revision, setRevision] = useState(0)
   const [failure, setFailure] = useState('')
   const [signingOut, setSigningOut] = useState(false)
@@ -52,7 +51,6 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
     void workspaceApi.tree(controller.signal).then(value => {
       if (!controller.signal.aborted) {
         setTree(value)
-        if (value.documents.length) remember(firstUse, 'yes')
       }
     }).catch(error => {
       if (controller.signal.aborted) return
@@ -60,7 +58,7 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
       else setFailure(errorMessage(error))
     })
     return () => controller.abort()
-  }, [onSignOut, revision, firstUse])
+  }, [onSignOut, revision])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -97,29 +95,25 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   }, [])
 
   useLayoutEffect(() => {
-    if (drawer) closer.current?.focus()
-    else if (wasDrawer.current) opener.current?.focus()
+    if (drawer) closer.current?.focus({ preventScroll: true })
+    else if (wasDrawer.current) opener.current?.focus({ preventScroll: true })
     wasDrawer.current = drawer
   }, [drawer])
 
   useEffect(() => {
     if (!signature) return
-    const reduced = matchMedia('(prefers-reduced-motion: reduce)')
-    const dismiss = () => setSignature(false)
-    if (reduced.matches) dismiss()
-    const timer = setTimeout(dismiss, 840)
-    reduced.addEventListener('change', dismiss)
-    document.addEventListener('visibilitychange', dismiss)
-    document.addEventListener('beforeinput', dismiss, true)
-    document.addEventListener('compositionstart', dismiss, true)
-    return () => {
-      clearTimeout(timer)
-      reduced.removeEventListener('change', dismiss)
-      document.removeEventListener('visibilitychange', dismiss)
-      document.removeEventListener('beforeinput', dismiss, true)
-      document.removeEventListener('compositionstart', dismiss, true)
+    function visibilityChanged() {
+      if (document.hidden) finishSignature()
     }
-  }, [signature])
+    document.addEventListener('visibilitychange', visibilityChanged)
+    document.addEventListener('beforeinput', finishSignature, true)
+    document.addEventListener('compositionstart', finishSignature, true)
+    return () => {
+      document.removeEventListener('visibilitychange', visibilityChanged)
+      document.removeEventListener('beforeinput', finishSignature, true)
+      document.removeEventListener('compositionstart', finishSignature, true)
+    }
+  }, [signature, finishSignature])
 
   useEffect(() => {
     function fromHistory() {
@@ -128,7 +122,6 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
         history.pushState(null, '', documentUrl(selectedRef.current))
         return
       }
-      setFocus(false)
       setDrawer(false)
       setSignature(false)
       selectedRef.current = id
@@ -166,7 +159,6 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
       history.pushState(null, '', documentUrl(id))
       selectedRef.current = id
     }
-    setFocus(false)
     setSignature(false)
     setSelected(id)
     setActiveFolder(null)
@@ -230,20 +222,13 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
   const focusedFolder = activeFolder ? folders.get(activeFolder) : undefined
   const inFolder = nodes.filter(node => node.parentId === activeFolder)
   const newDocument = () => setDialog({ action: 'create', kind: 'document', parentId: defaultFolder })
+  const workspaceOverview = !selected && !focusedFolder && tree !== null
+  const showWave = signature ? !currentError : workspaceOverview
 
-  return <main onKeyDownCapture={event => {
-    // CodeMirror's Escape binding would otherwise collapse a multiline selection.
-    if (focus && event.key === 'Escape' && !event.nativeEvent.isComposing &&
-        !document.querySelector('dialog[open], :popover-open')) {
-      event.preventDefault()
-      event.stopPropagation()
-      setFocus(false)
-    }
-  }}
-    className={`rb-shell${focus ? ' rb-focus' : ''}${collapsed ? ' rb-collapsed' : ''}${drawer ? ' rb-drawer-open' : ''}`}>
+  return <main className={`rb-shell${collapsed ? ' rb-collapsed' : ''}${drawer ? ' rb-drawer-open' : ''}`}>
     <button tabIndex={-1} aria-hidden="true" className="rb-sidebar-scrim" type="button" aria-label="Close navigation" onClick={() => setDrawer(false)} />
     <aside aria-hidden={hidden} inert={hidden} className="rb-sidebar" aria-label="Workspace navigation" id="workspace-navigation">
-      <div className="rb-sidebar-heading"><button type="button" className="rb-text-button" aria-label="Your documents"
+      <div className="rb-sidebar-heading"><button type="button" className="rb-brand-button" aria-label="Your documents"
         onClick={() => showDocument(null)}><BrandMark /></button>
         <button ref={closer} className="rb-icon-button" type="button" aria-label={overlay ? 'Close navigation' : 'Collapse navigation'}
           onClick={() => {
@@ -280,13 +265,13 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
     </aside>
     <div className="rb-writing" aria-hidden={overlay && drawer} inert={overlay && drawer}>
       <header className="rb-document-header">
-        {(overlay || collapsed) && <button ref={opener} className="rb-icon-button rb-quiet" inert={focus} type="button"
+        {(overlay || collapsed) && <button ref={opener} className="rb-icon-button" type="button"
           aria-label="Open navigation" aria-expanded={!hidden} aria-controls="workspace-navigation"
           onClick={() => {
             if (overlay) setDrawer(true)
             else { setCollapsed(false); requestAnimationFrame(() => closer.current?.focus()) }
           }}><Icon name="panel" /></button>}
-        <div className="rb-breadcrumb rb-truncate rb-quiet" inert={focus}>
+        <div className="rb-breadcrumb rb-truncate">
           {activePath.map(folder => <span key={folder.id}><button type="button" onClick={() => showFolder(folder.id)}>{folder.name}</button> / </span>)}
           {sharedNode && <span className="rb-access-role">{sharedNode.ownerUsername} · {sharedNode.role} / </span>}
           <span className="rb-truncate" title={filename ?? focusedFolder?.name}>{filename ?? focusedFolder?.name ?? 'Your documents'}</span>
@@ -297,9 +282,9 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
         <p>{failure}</p><button className="rb-button" type="button" onClick={refresh}>Retry</button>
       </div>}
       <section className={`rb-column rb-document-body${selected ? ' rb-document-open' : ''}`} aria-label={filename ?? 'Workspace'}>
-        {signature && !currentError && <OnboardingLines playing />}
+        {showWave && <OnboardingLines settling={signature} onSettled={finishSignature} />}
         {selected ? current ? <Suspense fallback={<p role="status">Opening editor…</p>}>
-          <WritingPanel key={current.id} document={current} tools={tools} onDirty={recordDirty} focus={focus} setFocus={setFocus} leave={() => showDocument(null)} />
+          <WritingPanel key={current.id} document={current} tools={tools} onDirty={recordDirty} leave={() => showDocument(null)} />
         </Suspense>
           : currentError ? <div><h1>Document unavailable</h1><p role="alert">{currentError}</p><button className="rb-button" onClick={refresh}>Retry</button></div>
             : <p role="status">Opening document…</p>
@@ -312,7 +297,6 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
             </ul>}
             <button className="rb-button rb-primary" type="button" onClick={newDocument}>New document</button>
           </> : <>
-            {tree.documents.length === 0 && <OnboardingLines />}
             <h1>Your documents</h1>
             {tree.documents.length === 0 && <p>Keep the instructions and context you write for AI together.</p>}
             <button className="rb-button rb-primary" type="button" onClick={newDocument}>New document</button>
@@ -334,9 +318,8 @@ function Workspace({ account, onSignOut }: { account: Account; onSignOut: () => 
       : dialog && <NodeDialog key={revision} action={dialog} folders={folders} close={() => setDialog(null)} updated={createdId => {
       if (dialog.action === 'create' && dialog.parentId) toggle(dialog.parentId, true)
       if (createdId) {
-        const first = tree?.documents.length === 0 && !preference(firstUse)
-        remember(firstUse, 'yes')
-        if (showDocument(createdId) && first) setSignature(true)
+        const settleWave = workspaceOverview || tree?.documents.length === 0
+        if (showDocument(createdId) && settleWave && !matchMedia('(prefers-reduced-motion: reduce)').matches) setSignature(true)
       }
       if (dialog.action === 'delete' && dialog.node.id === (selected ?? activeFolder)) showDocument(null)
       refresh()

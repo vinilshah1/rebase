@@ -1,37 +1,31 @@
+import { useId } from 'react'
+
 const mark = 'M3 5C12 5 12 11 21 11H29M3 13C12 13 12 17 21 17H29M3 21C12 21 12 23 21 23H29'
 
 export function BrandMark() {
+  const id = useId()
   return <span className="rb-brand">
     <svg aria-hidden="true" width="24" height="21" viewBox="0 0 32 28" fill="none" stroke="currentColor"
-      strokeWidth="2.3" strokeLinecap="round"><path d={mark} /></svg>
+      strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round">
+      <defs>
+        <linearGradient id={id + '-sweep'}>
+          <stop offset="0%" stopColor="#0e3e50" stopOpacity="0" />
+          <stop offset="25%" stopColor="#0e3e50" />
+          <stop offset="50%" stopColor="#91bed0" />
+          <stop offset="75%" stopColor="#175e78" />
+          <stop offset="100%" stopColor="#0e3e50" stopOpacity="0" />
+        </linearGradient>
+        <mask id={id + '-mark'} maskUnits="userSpaceOnUse" x="0" y="0" width="32" height="28">
+          <path d={mark} stroke="white" />
+        </mask>
+      </defs>
+      <path d={mark} />
+      <g mask={`url(#${id}-mark)`}>
+        <rect className="rb-brand-sweep" x="-36" width="36" height="28" stroke="none" fill={`url(#${id}-sweep)`} />
+      </g>
+    </svg>
     rebase
   </span>
-}
-
-export function OnboardingLines({ playing = false }: { playing?: boolean }) {
-  const lineOffsets = [-16, -10, -4, 0, 5, 11, 16]
-  return <svg aria-hidden="true" className={playing ? 'rb-signature' : 'rb-onboarding-lines'} width="240" height="96" viewBox="0 0 240 96"
-    fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinecap="round">
-    <g className="rb-curves">{lineOffsets.map((offset, index) => {
-      const y = 24 + index * 8
-      const end = index === 2 ? 200 : index === 6 ? 176 : 232
-      return <path key={y} d={`M8 ${y + offset} C72 ${y + offset} 96 ${y} 148 ${y} H${end}`} />
-    })}</g>
-    {playing && <>
-      <defs>
-        <linearGradient id="band">
-          {['0%', '44%', '70%', '100%'].map((offset, i) =>
-            <stop offset={offset} key={offset} stopColor={`var(--band-${i})`} />)}
-        </linearGradient>
-        <mask id="middle"><path d="M8 40H200M8 48H232M8 56H232" stroke="white" /></mask>
-      </defs>
-      <g className="rb-level">
-        <path d="M8 24H232M8 32H232M8 40H200M8 48H232M8 56H232M8 64H232M8 72H176" />
-        <g mask="url(#middle)"><rect width="64" height="96" fill="url(#band)" stroke="none" /></g>
-      </g>
-      <path className="rb-settled" d={mark} transform="translate(8 34)" strokeWidth="2.3" />
-    </>}
-  </svg>
 }
 
 const shapes = {

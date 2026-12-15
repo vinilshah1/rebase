@@ -12,17 +12,16 @@ import { downloadMarkdown, hasUnpairedSurrogate } from './markdownExport'
 type SessionInfo = Pick<DurableState, 'phase' | 'reason' | 'canEdit'> & { installed: boolean; pending: number; detached: boolean }
 interface Person { presenceId: string; displayName: string; slot: string }
 const opening: SessionInfo = { phase: 'recovering', reason: null, canEdit: false, installed: false, pending: 0, detached: false }
+const warningDelay = 15_000
 
-function syncText(info: SessionInfo): string {
-  if (info.reason === 'access_revoked' || info.reason === 'permission_denied') return 'Access removed'
-  if (info.phase === 'blocked') return 'Editing paused'
-  if (info.phase === 'read_only') return 'View only'
-  if (info.reason === 'temporarily_unavailable') return 'Document temporarily unavailable'
-  if (info.phase === 'recovering') {
-    if (info.reason === 'resync' || info.reason === 'composition_recovery') return 'Recovering document'
-    return info.installed ? 'Reconnecting' : 'Opening document…'
-  }
-  return info.pending ? 'Saving changes' : 'Synced'
+function useDelayedFlag(active: boolean, enterDelay: number, exitDelay = 0) {
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    if (active === visible) return
+    const timer = setTimeout(() => setVisible(active), active ? enterDelay : exitDelay)
+    return () => clearTimeout(timer)
+  }, [active, visible, enterDelay, exitDelay])
+  return exitDelay ? visible : active && visible
 }
 
 function initials(name: string): string {
@@ -31,26 +30,30 @@ function initials(name: string): string {
 }
 
 function People({ peers }: { peers: readonly Person[] }) {
+  const [displayed, setDisplayed] = useState(peers)
+  useEffect(() => {
+    if (displayed === peers) return
+    const timer = setTimeout(() => setDisplayed(peers), 500)
+    return () => clearTimeout(timer)
+  }, [peers, displayed])
+
+  if (!displayed.length) return null
   return <div className="rb-people">
-    {peers.length > 0 && <>
-      <button type="button" className="rb-people-button" popoverTarget="people"
-        aria-label={`${peers.length} ${peers.length === 1 ? 'person' : 'people'} in the document`}>
-        {peers.slice(0, 3).map(peer => <span key={peer.presenceId} title={peer.displayName}
-          className={`rb-initials rb-peer-${peer.slot}`}>{initials(peer.displayName)}</span>)}
-        {peers.length > 3 && <small>+{peers.length - 3}</small>}
-      </button>
-      <Menu id="people" label="People in the document">
-        <ul className="rb-people-list">
-          {peers.map(peer => <li key={peer.presenceId}><span className={`rb-initials rb-peer-${peer.slot}`}>{initials(peer.displayName)}</span>{peer.displayName}</li>)}
-        </ul>
-      </Menu>
-    </>}
+    <button type="button" className="rb-people-button" popoverTarget="people"
+      aria-label={`${displayed.length} ${displayed.length === 1 ? 'person' : 'people'} in the document`}>
+      {displayed.slice(0, 3).map(peer => <span key={peer.presenceId} title={peer.displayName}
+        className={`rb-initials rb-peer-${peer.slot}`}>{initials(peer.displayName)}</span>)}
+      {displayed.length > 3 && <small>+{displayed.length - 3}</small>}
+    </button>
+    <Menu id="people" label="People in the document">
+      <ul className="rb-people-list">
+        {displayed.map(peer => <li key={peer.presenceId}><span className={`rb-initials rb-peer-${peer.slot}`}>{initials(peer.displayName)}</span>{peer.displayName}</li>)}
+      </ul>
+    </Menu>
   </div>
 }
 
-export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, leave }: {
-  focus: boolean
-  setFocus: (active: boolean) => void
+export function WritingPanel({ document: doc, tools, onDirty, leave }: {
   leave: () => void
   document: DocumentDetail
   tools: HTMLElement | null
@@ -64,12 +67,15 @@ export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, l
   const [link, setLink] = useState<string | null>(null)
   const [mode, setMode] = useState<WritingMode>('live')
   const [feedback, setFeedback] = useState('')
-  const [settling, setSettling] = useState(false)
-  const [age, setAge] = useState(0)
   const [dialog, setDialog] = useState<'share' | 'restart' | null>(null)
   const [restarting, setRestarting] = useState(false)
   const dirty = info.pending > 0 || info.detached
   const accessLost = info.reason === 'access_revoked' || info.reason === 'permission_denied'
+  const recovering = info.phase === 'recovering'
+  const showSaving = useDelayedFlag(dirty, 700, 700)
+  const showReconnect = useDelayedFlag(recovering && info.installed, 1200)
+  const recoverySlow = useDelayedFlag(recovering, warningDelay)
+  const saveSlow = useDelayedFlag(dirty, warningDelay)
 
   useEffect(() => {
     if (!body.current) return
@@ -81,16 +87,14 @@ export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, l
           phase: state.phase, reason: state.reason, canEdit: state.canEdit,
           pending: state.pending.length, installed, detached,
         }
-        const pending = next.pending > 0 || detached
-        onDirty(pending)
-        if (pending) setSettling(true)
-        else setAge(0)
+        onDirty(next.pending > 0 || detached)
         setInfo(previous => previous.phase === next.phase && previous.reason === next.reason
           && previous.canEdit === next.canEdit && previous.pending === next.pending
           && previous.installed === next.installed && previous.detached === next.detached ? previous : next)
       },
       onPresence: rows => setPeers(previous => previous.length === rows.length &&
-        previous.every((person, i) => person.presenceId === rows[i]?.presenceId && person.slot === rows[i]?.slot)
+        previous.every((person, i) => person.presenceId === rows[i]?.presenceId
+          && person.slot === rows[i]?.slot && person.displayName === rows[i]?.displayName)
         ? previous : rows),
       onLink: setLink,
       onEditRejected: message => setFeedback(message ?? 'That edit could not be applied. Your draft is still available.'),
@@ -102,20 +106,6 @@ export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, l
       onDirty(false)
     }
   }, [doc.id, onDirty])
-
-  useEffect(() => {
-    if (!dirty) return
-    const start = Date.now()
-    const timer = setInterval(() => setAge(Math.floor((Date.now() - start) / 1000)), 1000)
-    return () => clearInterval(timer)
-  }, [dirty])
-
-  // Avoid announcing or flashing a successful save between adjacent keystrokes.
-  useEffect(() => {
-    if (dirty) return
-    const timer = setTimeout(() => setSettling(false), 400)
-    return () => clearTimeout(timer)
-  }, [dirty])
 
   function download() {
     const draft = editor.current?.exportDraft()
@@ -163,31 +153,42 @@ export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, l
     editor.current?.setMode(next)
   }
 
-  function toggleFocus() {
-    setFocus(!focus)
-    editor.current?.focus()
-  }
-
-  const status = settling && info.phase === 'ready' ? 'Saving changes' : syncText(info)
   const downgrade = info.phase === 'read_only' && doc.role === 'editor'
   const blocked = info.phase === 'blocked'
-  const reconnecting = info.phase === 'recovering' && (info.installed || (!!info.reason && info.reason !== 'reconnect'))
-  const warning = blocked || downgrade || reconnecting || (dirty && (age >= 15 || !info.canEdit))
+  const warning = blocked || downgrade || recoverySlow || saveSlow || info.detached
+  const status = accessLost ? { label: 'Access removed', tone: 'failure' }
+    : blocked ? { label: 'Editing paused', tone: 'failure' }
+    : info.phase === 'read_only' ? { label: 'Read only', tone: 'info' }
+    : saveSlow || info.detached ? { label: 'Changes not saved', tone: 'warning' }
+    : recoverySlow ? { label: 'Reconnecting…', tone: 'warning' }
+    : recovering && !info.installed ? { label: 'Connecting…', tone: 'pending' }
+    : showReconnect ? {
+      label: info.reason === 'resync' || info.reason === 'composition_recovery' ? 'Synchronizing…' : 'Reconnecting…',
+      tone: 'pending',
+    }
+    : showSaving ? { label: 'Saving…', tone: 'pending' }
+    : { label: 'All changes saved', tone: 'synced' }
   const problem = accessLost ? 'Your access to this document was removed.'
     : downgrade ? 'Your access changed to Viewer.'
     : info.reason === 'document_limit' ? 'Document limit reached. Download a copy to continue in a new document.'
     : blocked ? 'Rebase couldn’t confirm all your changes.'
-    : dirty ? (age >= 15 ? 'Changes haven’t been saved.' : 'Unsaved changes in this tab.')
+    : dirty ? (saveSlow ? 'Changes haven’t been saved.' : 'Unsaved changes in this tab.')
     : 'Trying to restore the connection.'
-  const retryable = reconnecting || (age >= 15 && info.phase === 'ready')
+  const retryable = recoverySlow || (saveSlow && info.phase === 'ready')
   const toolbar = <>
-    <span className="rb-sync-status" role="status" aria-live={warning || info.phase === 'ready' ? 'off' : 'polite'}
-      aria-label={status === 'Synced' ? 'All changes saved to the shared document.' : undefined}>
-      {status === 'Synced' && <Icon name="check" />}<span>{status}</span>
-      {dirty && <small>{info.detached ? 'Local draft' : `${info.pending} pending`} · {age}s</small>}
-    </span>
-    <div className="rb-actions rb-quiet" aria-hidden={focus} inert={focus}>
+    <div className="rb-document-state">
+      <span className="rb-sync-indicator" data-tone={status.tone} role="status" aria-live={warning ? 'off' : 'polite'}>
+        <span className="rb-sync-icon" aria-hidden="true">
+          {status.tone === 'synced'
+            ? <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5"
+                strokeLinecap="round" strokeLinejoin="round"><path d="M3.5 8.5l3 3 6-6.5" /></svg>
+            : <span className="rb-sync-dot" />}
+        </span>
+        <span>{status.label}</span>
+      </span>
       <People peers={peers} />
+    </div>
+    <div className="rb-actions">
       {doc.role === 'owner' && !accessLost && <button className="rb-button rb-header-share" type="button"
         onClick={() => setDialog('share')}>Share</button>}
       {(!accessLost || dirty) && <>
@@ -200,7 +201,6 @@ export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, l
           <button type="button" onClick={() => changeMode(mode === 'live' ? 'source' : 'live')}>
             {mode === 'live' ? 'View source' : 'View live Markdown'}
           </button>
-          <button type="button" onClick={toggleFocus}>Enter focus mode</button>
           <button type="button" onClick={() => { void copy() }}>Copy Markdown</button>
           <button type="button" onClick={download}>
             {accessLost ? 'Download local draft' : 'Download Markdown'}
@@ -209,7 +209,6 @@ export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, l
         </Menu>
       </>}
     </div>
-    {focus && <button type="button" className="rb-button rb-exit" onClick={toggleFocus}>Exit focus mode</button>}
   </>
 
   return <>
@@ -217,7 +216,7 @@ export function WritingPanel({ document: doc, tools, onDirty, focus, setFocus, l
     {(warning || feedback) && <div className="rb-messages">
       {warning && <div className="rb-draft-notice" role={blocked || downgrade || dirty ? 'alert' : 'status'}>
         <p>{problem}</p>
-        {dirty && (age >= 15 || blocked || downgrade) &&
+        {dirty && (saveSlow || blocked || downgrade) &&
           <p>Keep this tab open. Download a copy before you leave.</p>}
         {dirty && <button type="button" className="rb-button" onClick={download}>Download local draft</button>}
         {retryable && <button type="button" className="rb-button" onClick={() => editor.current?.retry()}>Retry</button>}
